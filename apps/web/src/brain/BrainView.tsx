@@ -28,7 +28,8 @@ export function preloadBrain() { void loadBrainShape().catch(() => { /* Retried 
 // onLeave fires as closing starts, so the brain can begin returning into Kelly's head while the hologram shrinks.
 // demo: a fixed layout instead of the server's memories, shown inside a page (embedded) rather than over it: the public
 // landing page, which has no access to the memory API.
-export default function BrainView({ origin, recall, theme = 'dark', onClose, onLeave, demo }: { origin: { x: number; y: number }; recall: Recall | null; theme?: 'light' | 'dark'; onClose: () => void; onLeave?: () => void; demo?: BrainLayout }) {
+// page: the memories as a page of the site, under its navigation: the brain alone in the centre, nothing to close.
+export default function BrainView({ origin, recall, theme = 'dark', onClose, onLeave, demo, page = false }: { origin: { x: number; y: number }; recall: Recall | null; theme?: 'light' | 'dark'; onClose?: () => void; onLeave?: () => void; demo?: BrainLayout; page?: boolean }) {
   const host = useRef<HTMLDivElement>(null), card = useRef<HTMLDivElement>(null), footer = useRef<HTMLElement>(null), closeButton = useRef<HTMLButtonElement>(null);
   const [status, setStatus] = useState<Status>('loading');
   const [layout, setLayout] = useState<BrainLayout | null>(null);
@@ -45,9 +46,9 @@ export default function BrainView({ origin, recall, theme = 'dark', onClose, onL
   const closeRef = useRef<() => void>(() => {});
 
   function close() {
-    if (closing || demo) return;
+    if (closing || demo || page) return;
     setClosing(true); api.current?.leave(); onLeave?.();
-    setTimeout(onClose, closeSeconds * 1000);
+    if (onClose) setTimeout(onClose, closeSeconds * 1000);
   }
   closeRef.current = close;
   useEffect(() => {
@@ -103,7 +104,7 @@ export default function BrainView({ origin, recall, theme = 'dark', onClose, onL
     renderer.setPixelRatio(pixelRatio); element.appendChild(renderer.domElement);
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(38, 1, .05, 50);
     // A three-quarter view from slightly above: the brain reads as a brain, not an egg.
-    camera.position.set(2.1, .9, 2.3).setLength(reduced ? cameraRest : cameraStart);
+    camera.position.set(2.1, .9, 2.3).setLength(reduced || page ? cameraRest : cameraStart);
     const controls = new OrbitControls(camera, renderer.domElement);
     // Pinch or scroll zooms toward the point under the fingers or cursor, close enough to read the memories one by one.
     Object.assign(controls, { enableDamping: true, dampingFactor: .08, enablePan: false, minDistance: .95, maxDistance: 6, autoRotate: !reduced, autoRotateSpeed: .55, rotateSpeed: .6, zoomSpeed: .9, zoomToCursor: true });
@@ -158,7 +159,8 @@ export default function BrainView({ origin, recall, theme = 'dark', onClose, onL
     type Live = { point: BrainPoint; from: THREE.Vector3; to: THREE.Vector3; now: THREE.Vector3; start: number; duration: number; flash: number; recalled: boolean; color: THREE.Color; dim: number };
     let live: Live[] = [], synapses: BrainLayout['synapses'] = [], selected: string | null = null, hovered: string | null = null, only: string | null = null;
     const subjectOf = (item: Live) => item.point.memory.category?.key ?? item.point.memory.slot;
-    let recallBurst = 0, seconds = 0, lastFrame = performance.now(), leaving = -1, frame = 0, firstLayout = true;
+    // On its own page the brain is simply there: the clock starts after the arrival.
+    let recallBurst = 0, seconds = page ? introSeconds + .1 : 0, lastFrame = performance.now(), leaving = -1, frame = 0, firstLayout = true;
     const toScene = (p: [number, number, number]) => inVolume(p[0], p[1], p[2]);
     function markRecall(recall: Recall | null) { for (const item of live) item.recalled = !!recall?.keys.has(recallKey(item.point.memory.slot, item.point.memory.value)); }
     function setLayout(next: BrainLayout) {
@@ -245,8 +247,8 @@ export default function BrainView({ origin, recall, theme = 'dark', onClose, onL
       renderer.setSize(width, height, false); camera.aspect = width / Math.max(1, height);
       // Narrow screens: step back so the whole brain fits across.
       camera.fov = camera.aspect < 1 ? 38 / Math.max(.62, camera.aspect) : 38;
-      // Lift the brain a little: the legend and hints take the bottom of the screen.
-      camera.setViewOffset(width, height, 0, Math.min(56, height * .06), width, height); camera.updateProjectionMatrix();
+      // Lift the brain a little: the legend and hints take the bottom of the screen. On its own page it sits in the centre.
+      camera.setViewOffset(width, height, 0, page ? height * .02 : Math.min(56, height * .06), width, height); camera.updateProjectionMatrix();
     }
     const observer = new ResizeObserver(resize); observer.observe(element); resize();
     const cardPosition = new THREE.Vector3();
@@ -335,13 +337,13 @@ export default function BrainView({ origin, recall, theme = 'dark', onClose, onL
   // Portalled to the body: the page's stage isolates its own layers, and the brain must cover the header too.
   const mouse = typeof matchMedia === 'function' && matchMedia('(hover: hover)').matches;
   const picked = subjects.find((item) => item.key === subject);
-  const view = <div className={`brain-view${closing ? ' closing' : ''}${demo ? ' embedded' : ''}`} data-theme={theme} {...(demo ? {} : { role: 'dialog', 'aria-modal': true })} aria-labelledby="brain-title"
+  const view = <div className={`brain-view${closing ? ' closing' : ''}${demo ? ' embedded' : ''}${page ? ' page' : ''}`} data-theme={theme} {...(demo || page ? {} : { role: 'dialog', 'aria-modal': true })} aria-labelledby="brain-title"
     style={{ '--origin-x': `${origin.x}px`, '--origin-y': `${origin.y}px`, '--dx': `${origin.x - innerWidth / 2}px`, '--dy': `${origin.y - innerHeight / 2}px` } as CSSProperties}>
     <div ref={host} className="brain-scene" />
-    <header className="brain-header">
+    <header className={page ? 'sr-only' : 'brain-header'}>
       <div><h2 id="brain-title">Memories</h2>
         <p>{status === 'ready' ? count ? picked ? `${picked.label} · ${picked.count} of ${count} ${count === 1 ? 'memory' : 'memories'}` : `${count} ${count === 1 ? 'memory' : 'memories'} · ${subjects.length} ${subjects.length === 1 ? 'subject' : 'subjects'}` : 'Still empty' : status === 'loading' ? 'Lighting up…' : ''}</p></div>
-      {demo ? null : <button ref={closeButton} className="brain-close" aria-label="Close memories" onClick={close}>
+      {demo || page ? null : <button ref={closeButton} className="brain-close" aria-label="Close memories" onClick={close}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
       </button>}
     </header>
@@ -353,17 +355,17 @@ export default function BrainView({ origin, recall, theme = 'dark', onClose, onL
       <p>{focus.point.memory.value}</p>
       <small>{recalled(focus.point) ? 'Used in the last answer · ' : ''}Remembered on {new Date(focus.point.memory.createdAt).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })}</small>
     </div> : null}
-    <footer ref={footer} className="brain-footer">
+    {page ? null : <footer ref={footer} className="brain-footer">
       {subjects.length ? <ul className="brain-subjects" aria-label="Filter by subject">{subjects.map((item) =>
         <li key={item.key}><button aria-pressed={subject === item.key} onClick={() => { setFocus(null); setSubject((current) => current === item.key ? null : item.key); }}>
           <i style={{ background: item.color }} />{item.label} <span>{item.count}</span></button></li>)}</ul> : null}
       {demo ? <p className="brain-hint">{mouse ? 'Drag to rotate · click a point to read it · pick a subject to filter' : 'Rotate with your finger · tap a point to read it · pick a subject to filter'}</p>
         : <p className="brain-hint">{count ? mouse ? 'Drag to rotate · click a point to read it · click outside to go back' : 'Rotate with your finger · tap a point to read it · tap outside to go back' : mouse ? 'Click outside to go back' : 'Tap outside to go back'}
         {' · '}<a href="/memories" target="_blank" rel="noreferrer">Detailed map&nbsp;↗</a></p>}
-    </footer>
+    </footer>}
     <ul className="sr-only" aria-label="List of memories">{layout?.points.map((point) =>
       <li key={point.id}><button onClick={() => setFocus({ point, pinned: true })}>{label(point)}: {point.memory.value}{recalled(point) ? ' (used in the last answer)' : ''}</button></li>)}</ul>
   </div>;
   // Portalled over the page in the app; in place inside the landing page.
-  return demo ? view : createPortal(view, document.body);
+  return demo || page ? view : createPortal(view, document.body);
 }

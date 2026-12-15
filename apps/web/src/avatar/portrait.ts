@@ -42,3 +42,10 @@ export function portraitFrame(layout: PortraitLayout) {
   const viewShift = height / 2 - extent.upper * extent.scale - top;
   return { distance, viewShift };
 }
+
+// Home screen: the head takes exactly the given height, with its top at the given point of the stage, whatever else is
+// in the scene; the shoulders run off the bottom.
+export function heroFrame({ height, tan, eyeLevel, top, headHeight, headTop, chin }: { height: number; tan: number; eyeLevel: number; top: number; headHeight: number; headTop: number; chin: number }) {
+  const scale = Math.max(1, headHeight) / (headTop - chin);
+  return { distance: height / (2 * scale * tan), viewShift: height / 2 - (headTop - eyeLevel) * scale - top };
+}

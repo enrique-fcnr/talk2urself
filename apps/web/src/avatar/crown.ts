@@ -36,6 +36,8 @@ export type Crown = {
   setPortal(on: boolean): void;
   // Grow the portal (1 = framing the disc); on phones it is enlarged into a night backdrop that runs past the edges.
   setPortalScale(scale: number): void;
+  // The disc, the portal and the orbiting spheres: gone on the home screen, where Kelly stands alone, and grown back in as she wakes.
+  setBackdrop(on: boolean): void;
   // The highest visible point of the decoration (the portal's rim, or the disc without it), in scene units.
   visualTop(target: THREE.Vector3): THREE.Vector3;
   // Whether a ray from the camera touches the brain (with a little slack, so the slot is easy to tap), and where its centre is.
@@ -148,7 +150,7 @@ export function createCrown(stage: THREE.Object3D, head: THREE.Object3D): Crown 
   const portalMap = new THREE.CanvasTexture(portalCanvas); portalMap.colorSpace = THREE.SRGBColorSpace; portalMap.anisotropy = 8;
   const portal = new THREE.Mesh(new THREE.PlaneGeometry(portalSize, portalSize), new THREE.MeshBasicMaterial({ map: portalMap, transparent: true, depthWrite: false }));
   portal.position.set(0, .5, -1.25); portal.visible = false; root.add(portal);
-  let portalWanted = false;
+  let portalWanted = false, backdropWanted = true, backdrop = -1, portalScale = 1;
 
   const glow = new THREE.MeshPhysicalMaterial({ color: 0xf1e6ff, emissive: 0xd2a8ff, emissiveIntensity: 2, roughness: .35,
     clearcoat: .6, clearcoatRoughness: .2, sheen: .5, sheenColor: new THREE.Color(0xe2c8ff) });
@@ -199,6 +201,12 @@ export function createCrown(stage: THREE.Object3D, head: THREE.Object3D): Crown 
     cap,
     update(seconds) {
       const dt = Math.min(Math.max(seconds - lastSeconds, 0), .1); lastSeconds = seconds;
+      // The first frame starts in place; later changes grow or shrink over about .8 s (at once with reduced motion, where time stands still).
+      const goal = backdropWanted ? 1 : 0;
+      backdrop = backdrop < 0 || dt === 0 ? goal : backdrop + Math.sign(goal - backdrop) * Math.min(dt / .8, Math.abs(goal - backdrop));
+      const grown = backdrop * backdrop * (3 - 2 * backdrop), present = shown && grown > .001;
+      disc.visible = ring.visible = present; portal.visible = present && portalWanted;
+      disc.scale.setScalar(Math.max(grown, .001)); portal.scale.setScalar(Math.max(grown, .001) * portalScale);
       // Glide to the new brightness over a couple of seconds; the flash fades out faster.
       level += (targetLevel - level) * (1 - Math.exp(-dt * 1.2)); flash = Math.max(0, flash - dt / 1.6);
       faces.forEach(({ point, normal }, i) => planes[i].setFromNormalAndCoplanarPoint(normal.clone().transformDirection(head.matrixWorld), point.clone().applyMatrix4(head.matrixWorld)));
@@ -232,14 +240,16 @@ export function createCrown(stage: THREE.Object3D, head: THREE.Object3D): Crown 
       if (wave.visible) { wave.scale.copy(waveBase).multiplyScalar(.36 + .5 * t); waveMaterial.opacity = .85 * (1 - t) * (1 - t); }
       spheres.forEach(({ speed, phase }, i) => {
         const angle = phase + seconds * speed;
+        moons[i].scale.setScalar(spheres[i].size * Math.max(grown, .001));
         moons[i].position.set(Math.cos(angle) * orbit.radius, Math.sin(angle * 2 + phase) * .04, Math.sin(angle) * orbit.radius);
       });
     },
     setVisible(visible) { shown = visible; disc.visible = ring.visible = visible; cortex.visible = visible; portal.visible = visible && portalWanted; },
     setPortal(on) { portalWanted = on; portal.visible = on && disc.visible; },
-    setPortalScale(scale) { portal.scale.setScalar(scale); },
+    setPortalScale(scale) { portalScale = scale; },
+    setBackdrop(on) { backdropWanted = on; },
     visualTop(target) {
-      return portal.visible ? target.set(0, portal.position.y + portalRadius * portal.scale.y, portal.position.z) : target.set(0, disc.position.y + 1.05, disc.position.z);
+      return portal.visible ? target.set(0, portal.position.y + portalRadius * portalScale, portal.position.z) : target.set(0, disc.position.y + 1.05, disc.position.z);
     },
     hitBrain(ray) {
       if (!cortex.visible) return false;

@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@fastify/websocket": "11.3.3",
+    "@fontsource-variable/host-grotesk": "^5.3.1",
     "fastify": "5.12.5",
     "onnxruntime-web": "1.30.0",
     "plotly.js-gl3d-dist-min": "4.1.2",

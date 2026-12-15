@@ -1,5 +1,5 @@
 import type { SttComparison } from '../../../shared/protocol';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { useConversation } from './useConversation';
 import type { BrainProbe } from './avatar/kelly';
 import Captions from './Captions';
@@ -8,13 +8,13 @@ import SettingsPage from './SettingsPage';
 // front and CSS shows the one for the theme, so switching themes swaps it at once.
 import logoLight from './brand/logo-light.png';
 import logoDark from './brand/logo-dark.png';
+import '@fontsource-variable/host-grotesk';
+import './hero.css';
 const Avatar3D = lazy(() => import('./avatar/Avatar3D'));
 const BrainView = lazy(() => import('./brain/BrainView'));
 // Start screen: "a smarter version of you", with the adjective cycling.
 const adjectives = ['smarter', 'wiser', 'sharper', 'bolder', 'braver', 'calmer', 'truer', 'better'];
 const wordSeconds = 2.2, exitSeconds = .65, toastSeconds = 6;
-// Small promises under the headline, and a plain note about the microphone before the browser asks for it.
-const promises = ['Natural voice', 'Remembers you', 'Reacts like a person'];
 type Theme = 'light' | 'dark';
 function Icon({ name }: { name: 'mic' | 'sun' | 'moon' | 'pause' | 'close' | 'play' | 'gear' }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -67,6 +67,18 @@ export default function App() {
     // Mount as the brain nears the top, so the hologram grows while the brain is still dissolving.
     setTimeout(() => setBrainOrigin(brainLocator.current?.() ?? fallback), 600);
   }
+  // Memories is a page of its own (#memories, so the back button and a direct link work) on desktop; phones keep the brain
+  // opening over Kelly.
+  const [onMemories, setOnMemories] = useState(false);
+  useEffect(() => {
+    const desktop = matchMedia('(min-width: 800px)');
+    const read = () => setOnMemories(desktop.matches && location.hash === '#memories');
+    read(); addEventListener('hashchange', read); desktop.addEventListener('change', read);
+    return () => { removeEventListener('hashchange', read); desktop.removeEventListener('change', read); };
+  }, []);
+  function visitMemories() { if (matchMedia('(min-width: 800px)').matches) location.hash = 'memories'; else openMemories(); }
+  function goHome() { if (location.hash) history.pushState(null, '', location.pathname + location.search); setOnMemories(false); }
+  function openMemories() { openBrain({ x: innerWidth / 2, y: innerHeight * .35 }); }
   function closeBrain() { setBrainOrigin(null); setBrainOut(false); }
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [started, setStarted] = useState(false), [leaving, setLeaving] = useState(false), [wordIndex, setWordIndex] = useState(0);
@@ -80,13 +92,6 @@ export default function App() {
   const [entryAwake, setEntryAwake] = useState(false);
   const [toast, setToast] = useState('');
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
-  // Wide screens get a two-column start: copy on the left, Kelly on the right; she glides to the centre on waking.
-  const [wide, setWide] = useState(() => matchMedia('(min-width: 1100px)').matches);
-  useEffect(() => {
-    const query = matchMedia('(min-width: 1100px)'), change = () => setWide(query.matches);
-    query.addEventListener('change', change);
-    return () => query.removeEventListener('change', change);
-  }, []);
   // Saved memories: a returning visitor is greeted with them. undefined until known (or given up on after 2.5 s).
   const [memories, setMemories] = useState<number | undefined>();
   useEffect(() => {
@@ -98,8 +103,20 @@ export default function App() {
       .catch(() => settle(0));
     return () => { done = true; clearTimeout(timer); };
   }, []);
-  // What sits at the top of the page; Kelly's head is framed below it.
-  const topContent = useRef<HTMLElement>(null), bottomContent = useRef<HTMLDivElement>(null);
+  // Home screen: a soft white light drifts after the cursor, behind Kelly.
+  const light = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (started || !matchMedia('(hover: hover)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let x = innerWidth * .08, y = innerHeight * .5, goalX = x, goalY = y, frame = 0;
+    const move = (event: PointerEvent) => { goalX = event.clientX; goalY = event.clientY; if (!frame) frame = requestAnimationFrame(step); };
+    const step = () => {
+      x += (goalX - x) * .07; y += (goalY - y) * .07;
+      if (light.current) light.current.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+      frame = Math.abs(goalX - x) + Math.abs(goalY - y) > .5 ? requestAnimationFrame(step) : 0;
+    };
+    addEventListener('pointermove', move);
+    return () => { removeEventListener('pointermove', move); cancelAnimationFrame(frame); };
+  }, [started]);
   useEffect(() => {
     if (started) return;
     const timer = setInterval(() => setWordIndex((index) => (index + 1) % adjectives.length), wordSeconds * 1000);
@@ -116,6 +133,7 @@ export default function App() {
   const [greeting, setGreeting] = useState(false);
   function begin() {
     if (leaving) return;
+    goHome();
     setLeaving(true); markScreen('wake');
     unlockAudio();
     // The clone wakes up listening: the user speaks first.
@@ -178,34 +196,36 @@ export default function App() {
   useEffect(() => {
     if (started && online && state === 'idle' && !entryAwake && !waking && !leaving) { setStarted(false); setGreeting(false); markScreen('sleep'); }
   }, [started, online, state, entryAwake, waking, leaving]);
+  const memoriesPage = onMemories && !started && !leaving;
   return <div className="app" data-theme={theme} data-state={state} data-waking={waking} data-recording={recording} data-started={started} data-leaving={leaving}>
-    <header className="header" ref={header}>
-      <a className="wordmark" href="/" aria-label="Talk2urself — home" tabIndex={leaving ? -1 : undefined}><img className="logo logo-light" src={logoLight} alt="" /><img className="logo logo-dark" src={logoDark} alt="" /></a>
-      <nav className="header-actions" aria-label="Main navigation">
+    <header className={started ? 'header' : 'header hero-header'} ref={header}>
+      {started ? null : <a className="hero-mark" href="/" aria-label="Talk2urself — home" tabIndex={leaving ? -1 : undefined} style={{ '--logo': `url(${theme === 'dark' ? logoDark : logoLight})` } as CSSProperties} />}
+      {started ? <nav className="header-actions" aria-label="Main navigation">
         <button className="settings-toggle" aria-label="Open settings" title="Settings" aria-expanded={settingsOpen} aria-controls="experience-panel" onClick={() => setSettingsOpen((open) => !open)}><Icon name="gear" /></button>
         <button className="theme-toggle" aria-label={theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'} title={theme === 'light' ? 'Dark theme' : 'Light theme'} aria-pressed={theme === 'dark'} onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}><Icon name={theme === 'light' ? 'moon' : 'sun'} /></button>
-      </nav>
+      </nav> : <>
+        <nav className="hero-nav" aria-label="Main navigation">
+          <a className={memoriesPage ? undefined : 'hero-pill'} href="/" aria-current={memoriesPage ? undefined : 'page'} onClick={(event) => { event.preventDefault(); goHome(); }}>Home</a>
+          <button className={memoriesPage ? 'hero-pill' : undefined} aria-current={memoriesPage ? 'page' : undefined} onPointerEnter={() => void import('./brain/BrainView').then(({ preloadBrain }) => preloadBrain())} onClick={visitMemories}>Memories</button>
+          <button aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>Settings</button>
+          <button aria-pressed={theme === 'dark'} onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? 'Dark' : 'Light'}</button>
+        </nav>
+        <button className="hero-pill hero-cta" onClick={begin} disabled={leaving}><Icon name="mic" />Start talking</button>
+      </>}
     </header>
     {settingsOpen ? <SettingsPage theme={theme} voiceClone={voiceClone} chooseVoice={chooseVoice} redoVoice={redoVoice} onClose={closeSettings} /> : null}
     <main className="experience" ref={experience}>
-      {started ? null : <div className={`start-screen ${leaving ? 'leaving' : ''}`}>
-        <button className="start-hit-area" aria-hidden="true" tabIndex={-1} onClick={begin} disabled={leaving} />
-        <section ref={topContent} className="start-content" aria-label="Meet talk2urself" data-ready={memories !== undefined}>
-          {memories ? <div className="start-copy">
-            <span className="start-title">Good to see you again</span>
-            <span className="start-lede">Your clone remembers <strong>{memories} {memories === 1 ? 'thing' : 'things'}</strong> about you.</span>
-          </div> : <div className="start-copy">
-            <span className="start-title">Talk to a <span className="start-personal"><span className="rotating-word" key={wordIndex}>{adjectives[wordIndex]}</span> version of you</span></span>
-            <span className="start-lede">A voice conversation that learns from you and remembers what matters.</span>
-            <ul className="start-promises" aria-label="What your clone does">{promises.map((promise) => <li key={promise}>{promise}</li>)}</ul>
-          </div>}
-          <div className="start-actions" ref={bottomContent}>
-            <button className="wake-button" onClick={begin} disabled={leaving}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6" /><circle cx="12" cy="12" r="3.2" /></svg>
-              Wake up your clone
-            </button>
-            <p className="start-note">Tap to begin and speak first. Interrupt anytime by speaking. To end, tap the screen or say goodbye.</p>
+      {started ? null : <div className="hero" data-ready={memories !== undefined} inert={memoriesPage}>
+        <div className="hero-light" ref={light} aria-hidden="true" />
+        <section className="hero-copy" aria-label="Meet talk2urself">
+          <p className="hero-eyebrow">{memories ? `${memories} ${memories === 1 ? 'memory' : 'memories'}` : 'Voice clone'}</p>
+          {memories ? <h1 className="hero-title">Maximize<br />your thoughts</h1>
+            : <h1 className="hero-title">Talk to a <span className="hero-word" key={wordIndex}>{adjectives[wordIndex]}</span><br />version of you</h1>}
+          <div className="hero-actions">
+            <button className="hero-pill" onClick={begin} disabled={leaving}>Wake up</button>
+            <button className="hero-pill hero-pill-light" onClick={openMemories} disabled={leaving}>See memories</button>
           </div>
+          <p className="sr-only">Wake your clone and speak first. Interrupt anytime by speaking. To end, tap the screen or say goodbye.</p>
         </section>
       </div>}
       {/* The screen shows only Kelly; status and both sides of the conversation stay available to screen readers. */}
@@ -217,7 +237,7 @@ export default function App() {
         <button className="avatar" aria-label={avatarLabel} aria-disabled={!avatarReady} disabled={!started || !online} data-over-brain={overBrain} title={overBrain ? 'See memories' : undefined} onClick={avatarAction}
           onPointerMove={(event) => { const over = started && event.pointerType === 'mouse' && !!brainProbe.current?.(event.clientX, event.clientY); if (over !== overBrain) setOverBrain(over); }}
           onPointerLeave={() => setOverBrain(false)}>
-          <Suspense fallback={null}><Avatar3D state={avatarState} recording={recording} playbackRef={playbackRef} clearOf={topContent} theme={theme} micLevel={micLevel} brainOut={brainOut} invite={resting && !brainOut} brainProbe={brainProbe} clearBelow={bottomContent} holdLayout={leaving || started} restBelow={wide && !leaving && !started ? undefined : 28} aside={wide && !leaving && !started}
+          <Suspense fallback={null}><Avatar3D state={avatarState} recording={recording} playbackRef={playbackRef} theme={theme} micLevel={micLevel} brainOut={brainOut} invite={resting && !brainOut} brainProbe={brainProbe} restBelow={28} hero={!leaving && !started}
             brainLocator={brainLocator} subjectTop={subjectTop} onNewMemory={() => { if (started) showMoment('new memory'); }} /></Suspense>
         </button>
       </div>
@@ -229,6 +249,7 @@ export default function App() {
         <i /><strong>{moment.text}</strong>
       </p> : null}
       {started && toast ? <p className="toast" role="alert">{toast}</p> : null}
+      {memoriesPage ? <Suspense fallback={null}><BrainView key={theme} page origin={{ x: innerWidth / 2, y: innerHeight / 2 }} recall={recall} theme={theme} /></Suspense> : null}
       {brainOrigin ? <Suspense fallback={null}><BrainView origin={brainOrigin} recall={recall} theme={theme} onClose={closeBrain} onLeave={() => setBrainOut(false)} /></Suspense> : null}
     </main>
   </div>;

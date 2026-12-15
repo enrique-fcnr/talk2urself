@@ -8,3 +8,5 @@ dist/
 supabase/.temp/
 *.blend1
 .vite/
+# Commercial font, kept out of the repository (see apps/web/src/hero.css).
+apps/web/public/fonts/aeonik/

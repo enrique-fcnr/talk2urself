@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createCrown, crownPortraitPoints, type Crown } from './crown';
-import { portraitFrame, portraitViewport } from './portrait';
+import { portraitFrame, portraitViewport, heroFrame } from './portrait';
 import { mouthMorphs, mouthPoseAt, type AvatarPlayback } from '../../../../shared/lip-sync';
 import type { ConversationState } from '../../../../shared/protocol';
 import type { SpeechGesture } from '../../../../shared/gestures';
@@ -67,6 +67,8 @@ const firstIdleYawn = 20;
 // Gestures read as natural when they start just before the words they accompany.
 const gestureLead = .2;
 // Portrait framing lines, in world units of the 1.9-tall bust: above the head with room for raised-head gestures, and the base of the neck.
+// Top of the skull and tip of the chin, for the home screen's portrait.
+const heroHeadTop = .95, heroChin = .08;
 const headClearance = 1.04, neckLine = -.55;
 // The bust is solid down to the shoulders and gone a little below them (scene units).
 const bustSolid = -.12, bustClear = -1.02;
@@ -103,6 +105,9 @@ type ViewOptions = {
   // Pixels to move Kelly right of the view's centre (a layout with copy on the left); she glides when it changes.
   getShiftX?: () => number;
   getBottomAnchored?: () => boolean;
+  // Home screen: Kelly alone, as a large portrait. Page pixels of the top of her head and of its height down to the chin;
+  // null frames her for the conversation.
+  getHero?: () => { top: number; height: number } | null;
   loadModel?: (signal: AbortSignal) => Promise<ArrayBuffer>;
   onReady?: () => void;
   // Receives the brain hit test once the avatar has loaded.
@@ -464,9 +469,11 @@ export function mountKelly(host: HTMLElement, options: ViewOptions) {
     const focusAvatar=bottomAnchored && desktopView.matches;
     // Above the button, leave a band for the chest: Kelly sits higher and her torso shows before it fades out.
     const covered=Math.max(0,options.getFootroom?.() ?? 0), chest=covered ? Math.min(40,height*.05) : 0, footroom=bottomAnchored ? 0 : covered+chest;
-    const { distance, viewShift: shift }=portraitFrame({ width,height,headroom,visibleBottom,tan,designDistance,eyeLevel,footroom,
+    const hero=options.getHero?.() ?? null;
+    const framed=hero ? heroFrame({ height,tan,eyeLevel,top:hero.top-rect.top,headHeight:hero.height,headTop:heroHeadTop,chin:heroChin }) : portraitFrame({ width,height,headroom,visibleBottom,tan,designDistance,eyeLevel,footroom,
       bottomAnchored, bottomCrop:focusAvatar ? Math.min(96,height*.14) : 0,
       points:[{ x:0,y:headClearance,z:0 },{ x:0,y:bottomAnchored ? -.95 : neckLine,z:0 },...(looks[currentLook]?.crown && !focusAvatar ? crownPortraitPoints : [])] });
+    const { distance, viewShift: shift }=framed;
     camera.position.y=eyeLevel;
     const shiftX=options.getShiftX?.() ?? 0;
     if (dt===null) { camera.position.z=distance; viewShift=shift; viewShiftX=shiftX; framingVelocity.z=framingVelocity.shift=framingVelocity.x=0; }
@@ -521,7 +528,7 @@ export function mountKelly(host: HTMLElement, options: ViewOptions) {
     stage.rotation.y=reduced.matches ? 0 : Math.sin(seconds*.3)*.02;
     material.envMapRotation.y=reduced.matches ? 0 : Math.sin(seconds*.16)*.12;
     rimFire.time.value=reduced.matches ? 0 : seconds;
-    if (crown) { crown.setPortal(options.getTheme?.()==='light'); crown.setPortalScale(phoneView.matches ? 1.22 : 1); }
+    if (crown) { crown.setBackdrop(!options.getHero?.()); crown.setPortal(options.getTheme?.()==='light'); crown.setPortalScale(phoneView.matches ? 1.22 : 1); }
     if (crown && looks[currentLook]?.crown) {
       crown.setVoice(options.getMicLevel?.() ?? 0); crown.setBrainOut(!!options.getBrainOut?.()); crown.setInvite(!!options.getInvite?.());
       scene.updateMatrixWorld(); crown.update(reduced.matches ? 0 : seconds);

@@ -1,0 +1,59 @@
+/* Home screen. Type: Aeonik Regular and Light (CoType Foundry, commercial). The files stay out of the repository, in
+   public/fonts/aeonik; where they are missing, Host Grotesk (SIL Open Font License) stands in. */
+@font-face { font-family: 'Aeonik'; font-weight: 400; font-display: swap; src: url('/fonts/aeonik/Aeonik-Regular.ttf') format('truetype'); }
+@font-face { font-family: 'Aeonik'; font-weight: 300; font-display: swap; src: url('/fonts/aeonik/Aeonik-Light.ttf') format('truetype'); }
+.app { --hero-top: #eadfff; --hero-mid: #f4eeff; --hero-base: #f9f9f9; --hero-ink: #000201; --hero-paper: #fff; --hero-glow: #fff; }
+.app[data-theme='dark'] { --hero-top: #21133d; --hero-mid: #150d28; --hero-base: #0d0b14; --hero-ink: #fff; --hero-paper: #ffffff1f; --hero-glow: #7a4fd055; }
+/* The fade lives on its own layer, so it dissolves into the conversation's background as Kelly wakes. */
+.app::before { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, var(--hero-top) 0%, var(--hero-mid) 46%, var(--hero-base) 88%); transition: opacity .8s ease; pointer-events: none; }
+.app[data-started='true']::before, .app[data-leaving='true']::before { opacity: 0; }
+.app[data-started='false'] .halo { opacity: 0; }
+.halo { transition: opacity .8s ease; }
+
+.hero, .hero-header { font-family: 'Aeonik', 'Host Grotesk Variable', 'Helvetica Neue', Arial, sans-serif; color: var(--hero-ink); --edge: clamp(20px, 2.8vw, 56px); }
+.hero { position: absolute; inset: 0; overflow: hidden; transition: opacity .6s ease; }
+.hero-light { position: absolute; left: 0; top: 0; width: min(34vw, 560px); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, var(--hero-glow) 0%, transparent 68%); transform: translate(8vw, 50vh) translate(-50%, -50%); will-change: transform; }
+/* .hero itself makes no stacking layer, so its light goes under Kelly's stage (1) and its copy over it. */
+.hero-copy { position: absolute; z-index: 3; left: var(--edge); top: 53.5svh; }
+.hero-eyebrow { margin: 0 0 clamp(18px, 3.2svh, 34px); font-size: clamp(11px, .85vw, 14px); line-height: 1.2; text-transform: uppercase; }
+.hero .hero-title { margin: 0; font-family: inherit; font-size: clamp(30px, 2.65vw, 52px); font-weight: 400; line-height: 1.08; letter-spacing: 0; text-transform: none; }
+.hero-word { display: inline-block; animation: word-in .55s ease both; }
+.hero-actions { display: flex; align-items: center; gap: 6px; margin-top: clamp(20px, 3.6svh, 40px); }
+
+.hero-pill { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 17px; border: 0; border-radius: 999px; background: var(--hero-ink); color: var(--hero-base); font: inherit; font-size: 14px; line-height: 1; text-decoration: none; white-space: nowrap; transition: opacity .2s ease, background .2s ease; }
+.hero-pill:hover { opacity: .8; }
+.hero-pill-light { background: var(--hero-paper); color: var(--hero-ink); }
+
+.header.hero-header { height: auto; padding: clamp(18px, 3.4svh, 36px) var(--edge) 0; border: 0; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; transition: opacity .6s ease; }
+/* The full wordmark; on phones, where the menu needs the room, only its 2, cut out of the same image. */
+.hero-mark { justify-self: start; width: clamp(150px, 13vw, 210px); aspect-ratio: 1088 / 98; background: var(--logo) left center / 100% auto no-repeat; }
+.hero-nav { display: flex; align-items: center; gap: 4px; }
+.hero-nav > :not(.hero-pill) { display: inline-flex; align-items: center; text-decoration: none; min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 14px; }
+.hero-nav > :not(.hero-pill):hover { background: var(--hero-paper); }
+.hero-cta { justify-self: end; }
+.hero-cta svg { width: 15px; height: 15px; }
+.app[data-leaving='true'] .hero, .app[data-leaving='true'] .hero-header { opacity: 0; pointer-events: none; }
+/* The large portrait keeps her shoulders, gone by the page's bottom edge; the canvas reaches --below past that edge. */
+.app[data-started='false'][data-leaving='false'] .avatar-3d canvas { -webkit-mask-image: linear-gradient(to top, transparent var(--below, 70px), #000 calc(var(--below, 70px) + var(--fade, 24svh))); mask-image: linear-gradient(to top, transparent var(--below, 70px), #000 calc(var(--below, 70px) + var(--fade, 24svh))); }
+
+@media (max-width: 799px) {
+  .header.hero-header { grid-template-columns: auto 1fr auto; gap: 8px; margin: 14px 14px 0; left: 0; right: 0; padding: 6px 6px 6px 16px; width: auto; border-radius: 999px; background: var(--hero-paper); }
+  .hero-nav { justify-self: end; gap: 0; }
+  .hero-nav > a { display: none; }
+  .hero-nav > button { padding: 0 9px; font-size: 13px; }
+  .hero-cta { font-size: 0; gap: 0; width: 40px; padding: 0; }
+  .hero-cta svg { width: 17px; height: 17px; }
+  .hero-copy { top: 112px; }
+  .hero-eyebrow { margin-bottom: 14px; }
+  .hero-actions { position: fixed; left: 0; right: 0; bottom: max(28px, env(safe-area-inset-bottom)); justify-content: center; margin: 0; }
+  .app .avatar-3d { --below: 35px; }
+}
+/* In the conversation only the two round buttons remain, at the right. */
+.app[data-started='true'] .header-actions { margin-left: auto; }
+@media (max-width: 559px) {
+  .hero-mark { width: 31px; height: 27px; aspect-ratio: auto; background-size: 298px auto; background-position: -102px 0; }
+}
+@media (min-width: 800px) { .app .avatar-3d { --fade: 17svh; } }
+/* The memories page: the home's fade, covering Kelly, with the brain alone in the centre under the navigation. */
+.brain-view.page { position: absolute; z-index: 10; font-family: 'Aeonik', 'Host Grotesk Variable', 'Helvetica Neue', Arial, sans-serif; background: linear-gradient(180deg, var(--hero-top) 0%, var(--hero-mid) 46%, var(--hero-base) 88%); -webkit-backdrop-filter: none; backdrop-filter: none; animation: none; }
+.brain-view.page .brain-scene { animation: none; }
