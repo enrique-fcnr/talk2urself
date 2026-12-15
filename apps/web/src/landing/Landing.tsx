@@ -1,6 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ConversationState } from '../../../../shared/protocol';
 import type { BrainLayout } from '../brain/layout';
+import LiquidReveal from './LiquidReveal';
+import Sample from './Sample';
+import { back, brainFront, brainSide, front, listening, turned } from './portrait';
+import logo from '../brand/logo-light.png';
 import video from '../../landing/media/conversation.mp4';
 import poster from '../../landing/media/conversation-poster.jpg';
 import realVoice from '../../landing/media/voice-real-pt.m4a';
@@ -9,30 +12,9 @@ import demoJson from '../../landing/brain-demo.json';
 
 // Positions and text only (see scripts/landing-brain.mts).
 const demoBrain = demoJson as unknown as BrainLayout;
+const subjectCount = new Set(demoBrain.points.map((point) => point.memory.category?.key ?? point.memory.slot)).size;
 const BrainView = lazy(() => import('../brain/BrainView'));
 const contact = 'https://www.linkedin.com/in/enrique-fernandes-b21754217/';
-const words = ['wiser', 'sharper', 'calmer', 'bolder', 'truer', 'better'];
-const glyphs = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-// Seconds without the cursor moving before Kelly falls asleep (she yawns on her own before that).
-const sleepAfter = 30;
-
-// Letters that settle one by one out of random glyphs, like the captions in the app.
-function useCipher(text: string, run = true, speed = 28) {
-  const [shown, setShown] = useState(run ? '' : text);
-  useEffect(() => {
-    if (!run) return;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { setShown(text); return; }
-    let frame = 0;
-    const timer = setInterval(() => {
-      frame++;
-      const settled = Math.floor(frame / 2);
-      setShown(Array.from(text, (char, i) => i < settled || char === ' ' ? char : i < settled + 6 ? glyphs[Math.floor(Math.random() * glyphs.length)] : '').join(''));
-      if (settled >= text.length) clearInterval(timer);
-    }, speed);
-    return () => clearInterval(timer);
-  }, [text, run, speed]);
-  return shown;
-}
 
 // True once the element has come into view (it then stays true).
 function useSeen<T extends Element>(margin = '-15% 0px') {
@@ -48,215 +30,177 @@ function useSeen<T extends Element>(margin = '-15% 0px') {
 }
 
 function Reveal({ children, className = '', delay = 0 }: { children: ReactNode; className?: string; delay?: number }) {
-  const [ref, seen] = useSeen<HTMLDivElement>();
+  const [ref, seen] = useSeen<HTMLDivElement>('-6% 0px');
   return <div ref={ref} className={`reveal${seen ? ' in' : ''} ${className}`} style={{ transitionDelay: `${delay}ms` }}>{children}</div>;
 }
 
-// The hero: Kelly herself, awake from the start and following the cursor with her head and eyes. Left alone she
-// yawns, and after a while falls asleep; moving again wakes her.
+const Access = ({ children = 'Request access' }: { children?: ReactNode }) => <a className="pill" href={contact} target="_blank" rel="noreferrer">{children}</a>;
+
+// The hero: the avatar as a still portrait, which the cursor melts open over the brain.
 function Hero() {
-  const host = useRef<HTMLDivElement>(null);
-  const [awake, setAwake] = useState(true), [ready, setReady] = useState(false), [failed, setFailed] = useState(false);
-  const [index, setIndex] = useState(0);
-  const word = useCipher(words[index].toUpperCase(), true, 40);
-  useEffect(() => { const timer = setInterval(() => setIndex((i) => (i + 1) % words.length), 3200); return () => clearInterval(timer); }, []);
-  useEffect(() => {
-    const element = host.current;
-    if (!element) return;
-    let state: ConversationState = 'listening', gaze: { x: number; y: number } | null = null, idle: ReturnType<typeof setTimeout> | undefined, dispose: (() => void) | undefined, cancelled = false;
-    const touch = matchMedia('(pointer: coarse)').matches;
-    const rest = () => { clearTimeout(idle); idle = setTimeout(() => { state = 'idle'; gaze = null; setAwake(false); }, sleepAfter * 1000); };
-    const look = (x: number, y: number) => {
-      const box = element.getBoundingClientRect();
-      // Her eyes sit about a third of the way down the frame.
-      const cx = box.left + box.width / 2, cy = box.top + box.height * .38;
-      gaze = { x: Math.max(-1, Math.min(1, (x - cx) / (innerWidth * .5))), y: Math.max(-1, Math.min(1, (cy - y) / (innerHeight * .5))) };
-      if (state === 'idle') { state = 'listening'; setAwake(true); }
-      rest();
-    };
-    const move = (event: PointerEvent) => { if (!touch || event.pointerType !== 'mouse') look(event.clientX, event.clientY); };
-    const tap = (event: PointerEvent) => look(event.clientX, event.clientY);
-    const away = () => { gaze = null; };
-    rest();
-    addEventListener('pointermove', move); addEventListener('pointerdown', tap); document.addEventListener('pointerleave', away);
-    void import('../avatar/kelly').then(({ mountKelly }) => {
-      if (cancelled) return;
-      try {
-        dispose = mountKelly(element, { getPlayback: () => null, getState: () => state, getGaze: () => gaze, memories: demoBrain.points.length, getTheme: () => 'dark',
-          getHeadroom: () => element.clientHeight * (innerWidth < 760 ? .1 : .06), getFootroom: () => element.clientHeight * (innerWidth < 760 ? .36 : .3), portrait: true,
-          onReady: () => setReady(true), onError: () => setFailed(true) });
-      } catch { setFailed(true); }
-    });
-    return () => { cancelled = true; dispose?.(); clearTimeout(idle); removeEventListener('pointermove', move); removeEventListener('pointerdown', tap); document.removeEventListener('pointerleave', away); };
-  }, []);
-  return <header className="hero">
-    <nav className="bar">
-      <span className="wordmark">TALK<b>2</b>URSELF</span>
-      <a className="tag" href={contact} target="_blank" rel="noreferrer"><i />Private demo<span className="wide"> — request access</span> <span aria-hidden="true">↗</span></a>
-    </nav>
-    <h1 className="headline" aria-label="Talk to a wiser version of you">
-      <span className="line">Talk to a</span>
-      <span className="line accent" aria-hidden="true">{word || ' '}</span>
-      <span className="line">version of you</span>
-    </h1>
-    <div ref={host} className={`kelly${ready && !failed ? ' ready' : ''}`} aria-hidden="true" />
-    <div className="hero-foot">
-      <p className="lede">A character you talk to out loud. It remembers what you tell it, keeps it in a living memory, and slowly starts answering in your own voice.</p>
-      <p className="hint" aria-live="polite">{awake ? 'Move your cursor. She’s watching.' : 'She fell asleep. Move to wake her.'}</p>
-    </div>
-  </header>;
-}
-
-function Chapter({ number, name, title, children }: { number: string; name: string; title: ReactNode; children?: ReactNode }) {
-  return <Reveal className="chapter-head">
-    <p className="chapter-label"><span>{number}</span>{name}</p>
-    <h2 className="chapter-title">{title}</h2>
-    {children ? <p className="chapter-lede">{children}</p> : null}
-  </Reveal>;
-}
-
-function Listens() {
-  const player = useRef<HTMLVideoElement>(null), [muted, setMuted] = useState(true);
-  const [ref, seen] = useSeen<HTMLDivElement>('0px');
-  useEffect(() => { if (seen) void player.current?.play().catch(() => {}); }, [seen]);
-  return <section className="chapter" id="listens">
-    <Chapter number="01" name="Listens" title={<>Talk. It <em>talks back.</em></>}>No buttons to hold. It hears when you start and when you’re done, answers in a streamed voice, and moves its mouth with every word.</Chapter>
-    <div className="listens">
-      <div ref={ref} className="screen">
-        <video ref={player} src={video} poster={poster} muted={muted} loop playsInline preload="metadata" />
-        <button className="sound" onClick={() => { const element = player.current!; element.muted = !muted; setMuted(!muted); void element.play().catch(() => {}); }}>
-          {muted ? 'Turn sound on' : 'Mute'}</button>
-      </div>
-      <ul className="facts">
-        <Reveal><li><span>Turn-taking</span>A voice model on your device hears when you stop, so you never press a thing.</li></Reveal>
-        <Reveal delay={80}><li><span>Two languages</span>Portuguese or English, picked up from how you speak, turn by turn.</li></Reveal>
-        <Reveal delay={160}><li><span>Lip-sync</span>Speech arrives in pieces with word timings; her mouth shapes follow them.</li></Reveal>
-        <Reveal delay={240}><li><span>Real footage</span>This is a screen recording of a real conversation, not a mock-up.</li></Reveal>
-      </ul>
+  return <section className="hero" id="home">
+    <header className="bar">
+      <a className="logo" href="#home" aria-label="Talk2urself"><img src={logo} alt="" /></a>
+      <nav aria-label="Main navigation"><a className="pill" href="#home" aria-current="page">Home</a><a href="#conversation">Conversation</a><a href="#memories">Memories</a><a href="#voice">Voice</a></nav>
+      <Access />
+    </header>
+    <LiquidReveal className="hero-portrait" front={front} back={back} alt="Portrait of the talk2urself avatar" />
+    <div className="hero-copy">
+      <p className="label">Voice clone</p>
+      <h1>Talk to a wiser<br />version of you</h1>
+      <div className="pills"><Access /><a className="pill light" href="#demo">Watch demo</a></div>
     </div>
   </section>;
 }
 
-// One answer, traced: the question, the memories it pulled, and the reply built from them.
-const question = 'Should I take the job offer in Berlin?';
-const pulled = [['Money', 'I keep six months of expenses saved before any big change.', .61], ['Goals', 'I want to move into design leadership within two years.', .58], ['Reasoning', 'I decide by writing pros and cons, then sleeping on it.', .55]] as const;
-const reply = 'Write the pros and cons tonight and sleep on it. If the role gets you closer to leading design, and your six months of savings stay intact, it’s worth a real look.';
-function Trace() {
-  const [ref, seen] = useSeen<HTMLDivElement>();
-  const [step, setStep] = useState(0);
-  useEffect(() => {
-    if (!seen) return;
-    const timers = [setTimeout(() => setStep(1), 300), setTimeout(() => setStep(2), 1700), setTimeout(() => setStep(3), 3300)];
-    return () => timers.forEach(clearTimeout);
-  }, [seen]);
-  const asked = useCipher(question, step >= 1, 22), answered = useCipher(reply, step >= 3, 14);
-  const stages = ['Hear it', 'Embed it', 'Search 28 memories', 'Answer with them', 'Say it in your voice'];
-  return <div ref={ref} className="trace">
-    <ol className="stages" aria-label="What happens on each turn">{stages.map((name, i) =>
-      <li key={name} className={step >= Math.min(3, Math.ceil((i + 1) * .7)) ? 'on' : ''}><span>{String(i + 1).padStart(2, '0')}</span>{name}</li>)}</ol>
-    <div className="thread">
-      <p className="who">You</p>
-      <p className="said">{asked || ' '}</p>
-      <div className={`pulled${step >= 2 ? ' in' : ''}`}>
-        {pulled.map(([subject, text, score], i) => <div key={subject} className="memory" style={{ transitionDelay: `${i * 160}ms` }}>
-          <span className="subject">{subject}</span><span className="text">{text}</span><span className="score">{score.toFixed(2)}</span></div>)}
-      </div>
-      <p className="who clone">Your clone</p>
-      <p className="said answer">{answered || ' '}</p>
-    </div>
-  </div>;
-}
-
-function Remembers() {
-  const [ref, seen] = useSeen<HTMLDivElement>('200px 0px');
-  return <section className="chapter" id="remembers">
-    <Chapter number="02" name="Remembers" title={<>Every answer comes from <em>what you told it.</em></>}>Each turn, what you say is turned into a vector and matched against everything it knows about you. Only the closest memories go into the answer. Afterwards, anything new you shared is pulled out, given a subject and saved.</Chapter>
-    <Trace />
-    <Reveal className="brain-intro"><h3>Spin the brain. <em>Open a memory.</em></h3><p>Every point of light is something it learned. Memories on the same subject share a region, and related ones are linked. These belong to Maya, a made-up person.</p></Reveal>
-    <div ref={ref} className="brain-stage">
-      {seen ? <Suspense fallback={null}><BrainView origin={{ x: 0, y: 0 }} recall={null} theme="dark" onClose={() => {}} demo={demoBrain} /></Suspense> : null}
-    </div>
-  </section>;
-}
-
-// A voice sample that draws its own waveform while it plays.
-function Sample({ src, label }: { src: string; label: string }) {
-  const audio = useRef<HTMLAudioElement>(null), canvas = useRef<HTMLCanvasElement>(null), [playing, setPlaying] = useState(false);
-  const graph = useRef<{ analyser: AnalyserNode; data: Uint8Array<ArrayBuffer> } | null>(null);
-  useEffect(() => {
-    if (!playing) return;
-    let frame = 0;
-    const draw = () => {
-      const element = canvas.current, context = element?.getContext('2d'), node = graph.current;
-      if (element && context && node) {
-        node.analyser.getByteTimeDomainData(node.data);
-        const { width, height } = element; context.clearRect(0, 0, width, height);
-        context.strokeStyle = '#b58cff'; context.lineWidth = 2; context.beginPath();
-        node.data.forEach((value, i) => { const x = i / (node.data.length - 1) * width, y = (value / 255) * height; if (i) context.lineTo(x, y); else context.moveTo(x, y); });
-        context.stroke();
-      }
-      frame = requestAnimationFrame(draw);
-    };
-    draw();
-    return () => cancelAnimationFrame(frame);
-  }, [playing]);
-  function toggle() {
-    const element = audio.current!;
-    if (!graph.current) {
-      const context = new AudioContext(), analyser = context.createAnalyser(); analyser.fftSize = 1024;
-      context.createMediaElementSource(element).connect(analyser); analyser.connect(context.destination);
-      graph.current = { analyser, data: new Uint8Array(analyser.fftSize) };
-    }
-    if (element.paused) { void element.play(); setPlaying(true); } else { element.pause(); setPlaying(false); }
-  }
-  return <div className="sample">
-    <button className={`play${playing ? ' on' : ''}`} onClick={toggle} aria-label={`${playing ? 'Pause' : 'Play'} ${label}`}>{playing ? '❚❚' : '▶'}</button>
-    <canvas ref={canvas} width={480} height={64} />
-    <audio ref={audio} src={src} preload="none" onEnded={() => setPlaying(false)} />
-  </div>;
-}
-
-// The real voice, then the clone growing while you talk, ending with the clone saying the same line. In Portuguese: a
-// clone is made in one language and sounds most like the speaker in it, and Portuguese is Enrique's.
-function Becomes() {
-  const stages = [
-    { at: '0 min', name: 'A borrowed voice', note: 'It starts with a stock voice, while it listens to yours.' },
-    { at: '2.5 min', name: 'First clone', note: 'Clean takes of your speech become a first clone of your voice.' },
-    { at: '10 min', name: 'Second clone', note: 'Rebuilt from your best takes so far.' },
-    { at: '20 min', name: 'Final clone', note: 'Frozen. From here on, it speaks as you. Hear it say the same line.', src: clonedVoice, label: 'the clone' },
-  ];
-  return <section className="chapter" id="becomes">
-    <Chapter number="03" name="Becomes you" title={<>Its voice slowly <em>turns into yours.</em></>}>While you talk, clean takes of your speech are kept, and at each milestone a better clone of your voice replaces the last. Listen to the real voice first, then to the clone saying the same line.</Chapter>
-    <Reveal className="original">
-      <div><span className="at">The real voice</span><h3>Enrique, recorded</h3>
-        <p lang="pt-BR">“Toda vez que a gente conversa, eu aprendo um pouco mais sobre quem você é. E, pouco a pouco, eu começo a soar como você.”</p>
-        <p className="translation">“Every time we talk, I learn a little more about who you are. And, little by little, I start to sound like you.”</p></div>
-      <Sample src={realVoice} label="the real voice" />
+// The frame most chapters share: a number in a black circle, the picture, then label, two-tone title and a short text.
+function Chapter({ id, number, label, topic, title, text, children }: { id?: string; number: string; label: string; topic: string; title: string; text?: ReactNode; children: ReactNode }) {
+  return <section className="chapter" id={id}>
+    <span className="number" aria-hidden="true">{number}</span>
+    <div className="chapter-body">{children}</div>
+    <Reveal className="chapter-foot">
+      <div><p className="label small">{label}</p><h2><span>{topic}:</span> {title}</h2></div>
+      {text ? <p className="note">{text}</p> : null}
     </Reveal>
-    <div className="timeline">
-      {stages.map((stage, i) => <Reveal key={stage.name} delay={i * 90} className="stop">
-        <span className="at">{stage.at}</span>
-        <h3>{stage.name}</h3>
-        <p>{stage.note}</p>
-        {stage.src ? <Sample src={stage.src} label={stage.label!} /> : null}
-      </Reveal>)}
-    </div>
-    <p className="aside">Recorded in Portuguese, his native language: each clone is built in one language and sounds most like you in it. Minutes of Portuguese speech in conversation; English has its own, shorter track (about 1, 5 and 10 minutes).</p>
   </section>;
+}
+
+function Manifesto() {
+  return <section className="manifesto">
+    <Reveal className="card manifesto-text">
+      <p className="label">Talk2urself</p>
+      <p className="statement">You talk, it listens. <span>Talk2urself</span> remembers what you tell it, answers out loud, and slowly starts to speak in your own voice.</p>
+      <p className="meta"><span>Personal project</span><i>/</i><span>Enrique Fernandes</span><i>/</i><span>Private demo</span></p>
+    </Reveal>
+    <Reveal className="card manifesto-picture" delay={100}>
+      <img src={turned} alt="" loading="lazy" />
+      <div className="mini"><strong>20<small>min</small></strong><div className="track" /><p>Of your speech to the final clone</p></div>
+    </Reveal>
+  </section>;
+}
+
+function Demo() {
+  const player = useRef<HTMLVideoElement>(null), [muted, setMuted] = useState(true);
+  const [ref, seen] = useSeen<HTMLElement>('0px');
+  useEffect(() => { if (seen) void player.current?.play().catch(() => {}); }, [seen]);
+  return <section className="demo" id="demo" ref={ref} aria-label="A real conversation, recorded on a phone">
+    <div className="phone"><video ref={player} src={video} poster={poster} muted={muted} loop playsInline preload="metadata" /></div>
+    <button className="pill light" onClick={() => { const element = player.current!; element.muted = !muted; setMuted(!muted); void element.play().catch(() => {}); }}>
+      <i className="dot" />{muted ? 'Turn sound on' : 'Mute'}</button>
+  </section>;
+}
+
+const wave = [.12, .2, .34, .24, .46, .7, .52, .88, .64, 1, .76, .9, .56, .72, .4, .5, .28, .36, .18, .12];
+function Vision() {
+  return <Chapter id="conversation" number="01" label="Where technology goes quiet" topic="The Vision" title="Calm Conversation"
+    text="No buttons to hold and no screen to watch. It hears when you start and when you are done, and it answers out loud. The rest stays out of your way.">
+    <div className="vision">
+      <img src={listening} alt="" loading="lazy" />
+      <Reveal className="smoke">
+        <p>Your voice<span>Listening</span></p>
+        <div className="wave" aria-hidden="true">{wave.map((height, i) => <i key={i} style={{ height: `${height * 100}%` }} />)}</div>
+        <p className="scale"><span>Start</span><b>Speaking</b><span>Pause</span></p>
+      </Reveal>
+    </div>
+  </Chapter>;
+}
+
+// One answer, followed from the question to the voice.
+const turn: { name: string; fill: number; tone: string; body: ReactNode }[] = [
+  { name: 'It hears you', fill: 78, tone: 'dots', body: <p>“Should I take the job offer in Berlin?”</p> },
+  { name: 'It looks through your memories', fill: 92, tone: 'grey', body: <ul><li>Six months of expenses saved <b>0.61</b></li><li>Design leadership in two years <b>0.58</b></li><li>Pros and cons, then sleep on it <b>0.55</b></li></ul> },
+  { name: 'It answers with them', fill: 100, tone: 'deep', body: <p>“Write the pros and cons tonight and sleep on it. If your six months of savings stay intact, it’s worth a real look.”</p> },
+  { name: 'It says it out loud', fill: 70, tone: 'dots', body: <p>Spoken sentence by sentence, while the rest is still being written.</p> },
+];
+function Scope() {
+  const [ref, seen] = useSeen<HTMLOListElement>();
+  return <Chapter number="02" label="One question, start to finish" topic="Every Turn" title="From Voice to Voice">
+    <ol ref={ref} className={`columns${seen ? ' in' : ''}`}>{turn.map(({ name, fill, tone, body }, i) => <li key={name}>
+      <span className="step">{String(i + 1).padStart(2, '0')}</span>
+      <div className="column"><div className={`fill ${tone}`} style={{ height: `${fill}%`, transitionDelay: `${i * 120}ms` }}>{body}</div></div>
+      <span className="name">{name}</span>
+    </li>)}</ol>
+  </Chapter>;
+}
+
+const facts: [string, string, number][] = [['2', 'languages, picked up from how you speak', 2], ['3', 'clones of your voice, each one closer', 3], ['0', 'buttons to hold while you talk', 0]];
+function Product() {
+  return <section className="chapter product">
+    <span className="number" aria-hidden="true">03</span>
+    <Reveal className="product-head"><p className="label small">Made to be spoken to</p><h2><span>The Product:</span> Built Around You</h2></Reveal>
+    <div className="product-grid">
+      <Reveal className="card product-portrait"><h3>It keeps what you share</h3><img src={brainFront} alt="" loading="lazy" /><p><strong>Every turn</strong>New facts are kept</p></Reveal>
+      <div className="product-side">
+        <Reveal className="card product-facts" delay={100}><h3>Knowing<br />by listening</h3>
+          <dl>{facts.map(([value, text, dots]) => <div key={text}><dt>{value}</dt><dd>{text}</dd><span aria-hidden="true">{[0, 1, 2].map((i) => <i key={i} className={i < dots ? 'on' : ''} />)}</span></div>)}</dl></Reveal>
+        <Reveal><h3 className="big">A clone that grows<br />as you talk</h3><p className="note">After each answer, anything new you shared is picked out, given a subject and kept, ready for the next time it matters.</p></Reveal>
+      </div>
+    </div>
+  </section>;
+}
+
+// What happens to something you say, as callouts around the brain.
+const path: [string, string][] = [['Heard', 'your words, written down as you speak'], ['Picked out', 'only what says something about you'], ['Given a subject', 'family, work, goals, values'], ['Linked', 'to the memories closest in meaning']];
+function Anatomy() {
+  return <section className="anatomy">
+    <span className="number" aria-hidden="true">04</span>
+    <Reveal className="anatomy-stage"><img src={brainSide} alt="A brain seen from the side, with violet light in its folds" loading="lazy" />
+      <ol>{path.map(([name, text]) => <li key={name}><i /><span>{name}<small>{text}</small></span></li>)}</ol></Reveal>
+    <Reveal className="chapter-foot"><div><p className="label small">From a sentence to a memory</p><h2><span>The Mind:</span> How It Remembers</h2></div></Reveal>
+  </section>;
+}
+
+const marks: [string, string][] = [[`${demoBrain.points.length} memories`, 'one point of light each'], [`${subjectCount} subjects`, 'each with its own region'], ['Linked by meaning', 'related memories are joined'], ['Open one', 'click a point to read it']];
+function Memories() {
+  const [ref, seen] = useSeen<HTMLDivElement>('200px 0px');
+  return <Chapter id="memories" number="05" label="Turn it, open a memory" topic="Inside" title="A Living Memory"
+    text="Only the memories closest to what you said go into an answer. These belong to Maya, a made-up person.">
+    <div ref={ref} className="card brain-stage">
+      {seen ? <Suspense fallback={null}><BrainView origin={{ x: 0, y: 0 }} recall={null} theme="light" demo={demoBrain} /></Suspense> : null}
+      <ul className="marks">{marks.map(([name, text]) => <li key={name}><i /><span>{name}<small>{text}</small></span></li>)}</ul>
+    </div>
+  </Chapter>;
+}
+
+// The voice: how far a conversation takes it, then the real voice and the clone saying the same line. In Portuguese: a
+// clone is made in one language and sounds most like the speaker in it, and Portuguese is Enrique's.
+const round = 2 * Math.PI * 130, stages: [string, string][] = [['0 min', 'A borrowed voice'], ['2.5 min', 'First clone'], ['10 min', 'Second clone'], ['20 min', 'Final clone']];
+function Voice() {
+  const [ref, seen] = useSeen<HTMLDivElement>();
+  return <Chapter id="voice" number="06" label="Listen to both" topic="Your Voice" title="It Becomes Yours"
+    text="Minutes of Portuguese speech in conversation; English has its own, shorter track. Each clone is built in one language and sounds most like you in it.">
+    <div className="voice">
+      <div ref={ref} className="card ring">
+        <div className="dial">
+          <svg viewBox="0 0 300 300" aria-hidden="true"><circle className="dotted" cx="150" cy="150" r="130" /><circle className="solid" cx="150" cy="150" r="130" strokeDasharray={round} strokeDashoffset={seen ? round * .5 : round} /></svg>
+          <p><strong>20 min</strong>to the final clone</p>
+        </div>
+        <ol>{stages.map(([at, name]) => <li key={at}><b>{at}</b>{name}</li>)}</ol>
+      </div>
+      <div className="card listen">
+        <p className="statement" lang="pt-BR">“Toda vez que a gente conversa, eu aprendo um pouco mais sobre quem você é.”</p>
+        <p className="note">“Every time we talk, I learn a little more about who you are.”</p>
+        <div className="pair"><p className="label">Enrique, recorded</p><Sample src={realVoice} label="the real voice" /></div>
+        <div className="pair"><p className="label">The clone</p><Sample src={clonedVoice} label="the clone" /></div>
+      </div>
+    </div>
+  </Chapter>;
+}
+
+function End() {
+  return <footer className="end">
+    <h2>The Future<br />Sounds Like You.</h2>
+    <img className="end-portrait" src={front} alt="" loading="lazy" />
+    <div className="end-foot"><img src={logo} alt="Talk2urself" /><p>A personal project by Enrique Fernandes, by invitation for now. To talk to it yourself, send a message.</p><Access>Request access on LinkedIn</Access></div>
+  </footer>;
 }
 
 export default function Landing() {
-  return <main>
-    <Hero />
-    <Listens />
-    <Remembers />
-    <Becomes />
-    <footer className="end">
-      <Reveal><p className="chapter-label"><span>—</span>Private demo</p>
-        <h2 className="end-title">By invitation, <em>for now.</em></h2>
-        <p className="chapter-lede">Talk2urself is a personal project by Enrique Fernandes. If you’re a recruiter, or you’d like to talk to it yourself, send a message.</p>
-        <a className="cta" href={contact} target="_blank" rel="noreferrer">Request access on LinkedIn <span aria-hidden="true">↗</span></a></Reveal>
-      <p className="stack">Fastify · React · three.js · Supabase pgvector · OpenAI · Cartesia</p>
-    </footer>
-  </main>;
+  // One voice at a time: starting a sample stops the other one.
+  useEffect(() => {
+    const only = (event: Event) => document.querySelectorAll('audio').forEach((other) => { if (event.target instanceof HTMLAudioElement && other !== event.target) other.pause(); });
+    document.addEventListener('play', only, true);
+    return () => document.removeEventListener('play', only, true);
+  }, []);
+  return <main><Hero /><Manifesto /><Demo /><Vision /><Scope /><Product /><Anatomy /><Memories /><Voice /><End /></main>;
 }
