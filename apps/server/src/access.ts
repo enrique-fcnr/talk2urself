@@ -18,13 +18,17 @@ const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.j
 // Video and audio are sent in the byte ranges the browser asks for: Safari plays nothing without them.
 const ranged = new Set(['.mp4', '.m4a']);
 // Serves the built web app (apps/web/dist): files as they are, any other page path falls back to index.html (the public
-// landing page's own paths, under /landing/, fall back to its index instead).
+// landing page's own paths, under /landing/, fall back to its index instead). The front page is the landing page, when it
+// is built, and the app lives at /app.
 export function registerWeb(app: FastifyInstance, root: string) {
   app.get('/*', async (request, reply) => {
     const route = decodeURIComponent(request.url.split('?')[0]);
     if (route.startsWith('/api/') || route.startsWith('/ws')) return reply.code(404).send({ error: 'Not found.' });
     const file = path.resolve(root, '.' + route);
-    let target = route === '/landing' || route.startsWith('/landing/') ? path.join(root, 'landing', 'index.html') : path.join(root, 'index.html');
+    let target = route === '/' || route === '/landing' || route.startsWith('/landing/') ? path.join(root, 'landing', 'index.html') : path.join(root, 'index.html');
+    if (route === '/') {
+      try { await stat(target); } catch { target = path.join(root, 'index.html'); }
+    }
     if (file.startsWith(root + path.sep)) {
       try { if ((await stat(file)).isFile()) target = file; } catch { /* Page route: fall back to the app. */ }
     }

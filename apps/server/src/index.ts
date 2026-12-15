@@ -58,7 +58,7 @@ console.log(`Talk2urself: servidor em http://${host}:${port}`);
 console.log(config ? 'Conversa por voz configurada.' : 'Prévia demonstrativa: preencha as chaves e a voz no arquivo .env para ativar as APIs.');
 if (config?.voicePaused) console.log('Voz Cartesia pausada (CARTESIA_PAUSED=1): as respostas são faladas em silêncio, sem chamar a Cartesia.');
 if (cloner) console.log('Clonagem de voz ligada (VOICE_CLONING=1): falas limpas viram sua voz após ~2,5, 10 e 20 minutos.');
-if (accessCode) console.log('Acesso restrito (ACCESS_CODE): só entra quem abrir o site com ?k=<código> uma vez.');
+if (accessCode) console.log('Acesso restrito (ACCESS_CODE): só entra quem digitar o código em /app ou abrir o site com ?k=<código> uma vez.');
 console.log(memoryConfig ?'Memória configurada; o primeiro uso verifica o acesso ao banco.' : 'Memória persistente pendente: configure o Supabase no servidor.');
 
 async function shutdown() {

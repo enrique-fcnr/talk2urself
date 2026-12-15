@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { BrainLayout } from '../brain/layout';
 import LiquidReveal from './LiquidReveal';
+import { contact } from './contact';
 import Sample from './Sample';
 import { back, brainFront, brainSide, front, listening, turned } from './portrait';
 import logo from '../brand/logo-light.png';
@@ -14,7 +15,7 @@ import demoJson from '../../landing/brain-demo.json';
 const demoBrain = demoJson as unknown as BrainLayout;
 const subjectCount = new Set(demoBrain.points.map((point) => point.memory.category?.key ?? point.memory.slot)).size;
 const BrainView = lazy(() => import('../brain/BrainView'));
-const contact = 'https://www.linkedin.com/in/enrique-fernandes-b21754217/';
+
 
 // True once the element has come into view (it then stays true).
 function useSeen<T extends Element>(margin = '-15% 0px') {
@@ -34,7 +35,8 @@ function Reveal({ children, className = '', delay = 0 }: { children: ReactNode; 
   return <div ref={ref} className={`reveal${seen ? ' in' : ''} ${className}`} style={{ transitionDelay: `${delay}ms` }}>{children}</div>;
 }
 
-const Access = ({ children = 'Request access' }: { children?: ReactNode }) => <a className="pill" href={contact} target="_blank" rel="noreferrer">{children}</a>;
+const Open = () => <a className="pill" href="/app">Open app</a>;
+const Access = ({ children = 'Request access', light = false }: { children?: ReactNode; light?: boolean }) => <a className={light ? 'pill light' : 'pill'} href={contact} target="_blank" rel="noreferrer">{children}</a>;
 
 // The hero: the avatar as a still portrait, which the cursor melts open over the brain.
 function Hero() {
@@ -42,13 +44,13 @@ function Hero() {
     <header className="bar">
       <a className="logo" href="#home" aria-label="Talk2urself"><img src={logo} alt="" /></a>
       <nav aria-label="Main navigation"><a className="pill" href="#home" aria-current="page">Home</a><a href="#conversation">Conversation</a><a href="#memories">Memories</a><a href="#voice">Voice</a></nav>
-      <Access />
+      <div className="pills bar-actions"><Access light /><Open /></div>
     </header>
     <LiquidReveal className="hero-portrait" front={front} back={back} alt="Portrait of the talk2urself avatar" />
     <div className="hero-copy">
       <p className="label">Voice clone</p>
       <h1>Talk to a wiser<br />version of you</h1>
-      <div className="pills"><Access /><a className="pill light" href="#demo">Watch demo</a></div>
+      <div className="pills"><Open /><Access light /><a className="pill plain" href="#demo">Watch demo</a></div>
     </div>
   </section>;
 }

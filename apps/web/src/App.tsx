@@ -199,13 +199,13 @@ export default function App() {
   const memoriesPage = onMemories && !started && !leaving;
   return <div className="app" data-theme={theme} data-state={state} data-waking={waking} data-recording={recording} data-started={started} data-leaving={leaving}>
     <header className={started ? 'header' : 'header hero-header'} ref={header}>
-      {started ? null : <a className="hero-mark" href="/" aria-label="Talk2urself — home" tabIndex={leaving ? -1 : undefined} style={{ '--logo': `url(${theme === 'dark' ? logoDark : logoLight})` } as CSSProperties} />}
+      {started ? null : <a className="hero-mark" href="/app" aria-label="Talk2urself — home" tabIndex={leaving ? -1 : undefined} style={{ '--logo': `url(${theme === 'dark' ? logoDark : logoLight})` } as CSSProperties} />}
       {started ? <nav className="header-actions" aria-label="Main navigation">
         <button className="settings-toggle" aria-label="Open settings" title="Settings" aria-expanded={settingsOpen} aria-controls="experience-panel" onClick={() => setSettingsOpen((open) => !open)}><Icon name="gear" /></button>
         <button className="theme-toggle" aria-label={theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'} title={theme === 'light' ? 'Dark theme' : 'Light theme'} aria-pressed={theme === 'dark'} onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}><Icon name={theme === 'light' ? 'moon' : 'sun'} /></button>
       </nav> : <>
         <nav className="hero-nav" aria-label="Main navigation">
-          <a className={memoriesPage ? undefined : 'hero-pill'} href="/" aria-current={memoriesPage ? undefined : 'page'} onClick={(event) => { event.preventDefault(); goHome(); }}>Home</a>
+          <a className={memoriesPage ? undefined : 'hero-pill'} href="/app" aria-current={memoriesPage ? undefined : 'page'} onClick={(event) => { event.preventDefault(); goHome(); }}>Home</a>
           <button className={memoriesPage ? 'hero-pill' : undefined} aria-current={memoriesPage ? 'page' : undefined} onPointerEnter={() => void import('./brain/BrainView').then(({ preloadBrain }) => preloadBrain())} onClick={visitMemories}>Memories</button>
           <button aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>Settings</button>
           <button aria-pressed={theme === 'dark'} onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? 'Dark' : 'Light'}</button>

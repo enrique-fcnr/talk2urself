@@ -48,7 +48,7 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
   liveStt?: (onPartial: (text: string) => void) => LiveTranscriber; onSttComparison?: (record: SttComparison) => void;
   // Development only: each message the page sends and each state the server enters, without any content.
   onDebug?: (record: Record<string, string | number>) => void;
-  // accessCode: only browsers that opened the site with ?k=<code> get in (see gate.ts).
+  // accessCode: only browsers that gave the code (typed at /app, or in ?k=<code>) get in (see gate.ts).
   // trustProxy: which proxies may report the client address; behind a local Caddy, only 'loopback'.
   accessCode?: string; trustProxy?: boolean | string } = {}) {
   const app = Fastify({ logger: false, trustProxy: options.trustProxy ?? true });

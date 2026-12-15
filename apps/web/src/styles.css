@@ -314,6 +314,7 @@ h1 { font-size: clamp(23px, 2.6vw, 35px); line-height: 1.3; letter-spacing: -1.1
 .settings-choice button:disabled:not([aria-checked='true']) { opacity: .6; }
 .settings-soon { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line); color: var(--faint); font-size: 11px; font-weight: 500; white-space: nowrap; }
 .settings-link { margin-top: 10px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+.settings-leave { margin: 0 0 0 auto; min-height: 44px; }
 .settings-page[data-theme='dark'] .settings-card { box-shadow: none; }
 .settings-page { color: var(--ink); font-family: inherit; }
 @media (max-width: 700px) { .settings-page { padding: 72px 12px 24px; } }

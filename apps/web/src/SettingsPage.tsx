@@ -13,6 +13,9 @@ export default function SettingsPage({ theme, voiceClone, chooseVoice, redoVoice
   // Shown inside the page: the app's own notices sit behind it.
   const [message, setMessage] = useState('');
   const closeButton = useRef<HTMLButtonElement>(null);
+  // Only a site closed by an access code has something to sign out of.
+  const [gated, setGated] = useState(false);
+  useEffect(() => { void fetch('/api/access').then((response) => response.ok ? response.json() : null).then((data: { gated?: boolean } | null) => setGated(!!data?.gated)).catch(() => {}); }, []);
   useEffect(() => {
     closeButton.current?.focus();
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
@@ -42,6 +45,10 @@ export default function SettingsPage({ theme, voiceClone, chooseVoice, redoVoice
     if (!confirm('Redo your voice? The current voice and the saved samples will be deleted, and your clone will learn your voice again from scratch.')) return;
     try { await redoVoice(); setMessage('Done: your clone will learn your voice again as you talk.'); } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not redo your voice.'); }
   }
+  async function signOut() {
+    const response = await fetch('/api/access', { method: 'DELETE' }).catch(() => null);
+    if (response?.ok) location.assign('/'); else setMessage('Could not sign out. Try again.');
+  }
   const initial = (name ?? 'You').trim().charAt(0).toUpperCase();
 
   // Portalled to the body so it covers the whole page, header and start screen included.
@@ -57,6 +64,7 @@ export default function SettingsPage({ theme, voiceClone, chooseVoice, redoVoice
       <section className="settings-card settings-profile" aria-label="Profile">
         <span className="settings-avatar" aria-hidden="true">{initial}</span>
         <div><strong>{name ?? 'You'}</strong></div>
+        {gated ? <button className="settings-link settings-leave" onClick={() => void signOut()}>Sign out</button> : null}
       </section>
 
       <section className="settings-card" aria-labelledby="settings-voice">

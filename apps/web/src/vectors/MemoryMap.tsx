@@ -84,8 +84,8 @@ export default function MemoryMap() {
     .map((point) => ({ point, similarity: cosineSimilarity(selected.document.embedding, point.document.embedding) }))
     .sort((a, b) => b.similarity - a.similarity).slice(0, 3) : [], [visiblePoints, selected]);
   return <div className="memory-map">
-    <header className="map-header"><a className="map-brand" href="/">talk<span>2</span>urself.</a>
-      <a href="/" target="_blank" rel="noreferrer">Open the conversation ↗</a></header>
+    <header className="map-header"><a className="map-brand" href="/app">talk<span>2</span>urself.</a>
+      <a href="/app" target="_blank" rel="noreferrer">Open the conversation ↗</a></header>
     <main>
       <div className="map-intro"><div><p className="map-kicker">MEMORY LAB · ADAPTED FROM VECTORDBZ</p>
         <h1>What stays from the conversation.</h1><p>Each point is a remembered fact, with its own source and its own embedding.</p></div>

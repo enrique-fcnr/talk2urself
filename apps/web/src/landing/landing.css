@@ -25,6 +25,7 @@ h3 { font-size: clamp(21px, 1.75vw, 30px); line-height: 1.08; letter-spacing: -.
 .pill { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 42px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--ink); color: #fff; font-size: 14px; line-height: 1; text-decoration: none; white-space: nowrap; transition: opacity .2s ease; }
 .pill:hover { opacity: .78; }
 .pill.light { background: #fff; color: var(--ink); }
+.pill.plain { background: none; color: var(--ink); padding: 0 12px; }
 .pills { display: flex; gap: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #8724fb; }
 .card { position: relative; overflow: hidden; border-radius: var(--round); background: var(--fade); }
@@ -36,7 +37,7 @@ h3 { font-size: clamp(21px, 1.75vw, 30px); line-height: 1.08; letter-spacing: -.
 .bar { position: absolute; z-index: 3; top: 0; left: 0; right: 0; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: clamp(18px, 3.4svh, 36px) var(--edge) 0; }
 .logo { justify-self: start; display: flex; }
 .logo img { width: clamp(150px, 13vw, 210px); display: block; }
-.bar > .pill { justify-self: end; }
+.bar-actions { justify-self: end; }
 .bar nav { display: flex; gap: 4px; }
 .bar nav a:not(.pill) { display: inline-flex; align-items: center; min-height: 42px; padding: 0 16px; border-radius: 999px; font-size: 14px; text-decoration: none; }
 .bar nav a:not(.pill):hover { background: #fff; }
@@ -49,7 +50,7 @@ h3 { font-size: clamp(21px, 1.75vw, 30px); line-height: 1.08; letter-spacing: -.
 .hero-copy { position: absolute; z-index: 2; left: var(--edge); top: 53.5svh; }
 .hero-copy .label { margin-bottom: clamp(18px, 3.2svh, 34px); }
 .hero h1 { font-size: clamp(30px, 2.65vw, 52px); line-height: 1.08; }
-.hero .pills { margin-top: clamp(20px, 3.6svh, 40px); }
+.hero-copy .pills { margin-top: clamp(20px, 3.6svh, 40px); }
 
 /* Manifesto */
 .manifesto { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; padding: clamp(60px, 10vh, 120px) var(--edge) 0; }
@@ -178,12 +179,28 @@ h3 { font-size: clamp(21px, 1.75vw, 30px); line-height: 1.08; letter-spacing: -.
 .end-foot p { font-size: 14px; line-height: 1.35; }
 .end-foot .pill { justify-self: end; }
 
+/* The door to the app, for whoever has no access yet */
+.enter { position: relative; min-height: 100svh; display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 40px; padding: 110px var(--edge) 60px; overflow: hidden; background: linear-gradient(180deg, var(--mist), var(--haze) 46%, var(--paper) 88%); }
+.enter > .logo { position: absolute; top: clamp(18px, 3.4svh, 36px); left: var(--edge); min-height: 42px; align-items: center; }
+.enter-portrait { position: absolute; right: -2vw; bottom: 0; height: min(84svh, 54vw); pointer-events: none; -webkit-mask-image: linear-gradient(to top, transparent 0, #000 17%); mask-image: linear-gradient(to top, transparent 0, #000 17%); }
+.enter-panel { position: relative; max-width: 430px; }
+.enter h1 { margin: 20px 0 14px; font-size: clamp(32px, 3.2vw, 54px); line-height: 1.06; letter-spacing: -.02em; }
+.enter form { margin: 30px 0 14px; }
+.enter label { display: block; margin-bottom: 8px; font-size: 14px; }
+.enter-field { display: flex; gap: 6px; padding: 6px; border-radius: 999px; background: #fff; }
+.enter-field:focus-within { outline: 2px solid #8724fb; outline-offset: 2px; }
+.enter input { flex: 1; min-width: 0; padding: 0 16px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 16px; outline: none; }
+.enter .pill:disabled { opacity: .5; cursor: default; }
+.enter-error { min-height: 20px; margin-top: 10px; font-size: 14px; color: #a3123f; }
+
 @media (max-width: 799px) {
+  .enter { grid-template-columns: minmax(0, 1fr); align-items: start; padding-top: 110px; }
+  .enter-portrait { right: auto; left: 50%; height: 44svh; transform: translateX(-50%); }
   .bar { grid-template-columns: 1fr auto; padding-top: 14px; }
-  .bar nav { display: none; }
+  .bar nav, .bar-actions .light, .hero .pill.plain { display: none; }
   .hero-copy { top: 96px; }
   .hero-copy .label { margin-bottom: 12px; }
-  .hero .pills { position: absolute; top: calc(100svh - 170px); left: calc(50vw - var(--edge)); transform: translateX(-50%); margin: 0; }
+  .hero-copy .pills { position: absolute; top: calc(100svh - 170px); left: calc(50vw - var(--edge)); transform: translateX(-50%); margin: 0; }
   .hero-portrait { height: auto; width: min(155vw, 74svh); }
   .manifesto, .product-grid, .voice { grid-template-columns: minmax(0, 1fr); }
   .manifesto-text { min-height: 420px; }

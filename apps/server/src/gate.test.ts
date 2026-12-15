@@ -94,8 +94,11 @@ test('wrong codes are refused and, after ten tries, blocked even for the right o
   const blocked = await app.inject(`/?k=${code}`);
   assert.equal(blocked.statusCode, 429);
   assert.equal(blocked.headers['set-cookie'], undefined);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/access', payload: { code } })).statusCode, 429, 'typing it is blocked too');
   // Another address is not affected.
-  assert.equal((await app.inject({ url: `/?k=${code}`, remoteAddress: '10.0.0.9' })).statusCode, 303);
+  const other = await app.inject({ url: `/?k=${code}`, remoteAddress: '10.0.0.9' });
+  assert.equal(other.statusCode, 303);
+  assert.equal(other.headers.location, '/app');
   await app.close();
 });
 
@@ -106,7 +109,7 @@ test('with an access code, visitors get the landing page and only its own files'
   writeFileSync(path.join(root, 'landing', 'assets', 'landing.js'), 'console.log(2)');
   writeFileSync(path.join(root, 'landing', 'clip.mp4'), Buffer.from('0123456789'));
   const app = await createApp({ webRoot: root, accessCode: code });
-  for (const url of ['/', '/configuracoes', `/?k=wrong-${code}`]) assert.equal((await app.inject(url)).body, '<div id="landing"></div>', url);
+  for (const url of ['/', '/app', '/configuracoes', `/?k=wrong-${code}`]) assert.equal((await app.inject(url)).body, '<div id="landing"></div>', url);
   assert.equal((await app.inject('/landing/assets/landing.js')).body, 'console.log(2)');
   assert.equal((await app.inject('/landing/')).body, '<div id="landing"></div>');
   // The app's own files stay closed, however the path is written.
@@ -120,5 +123,30 @@ test('with an access code, visitors get the landing page and only its own files'
   assert.equal(part.statusCode, 206);
   assert.equal(part.headers['content-range'], 'bytes 2-5/10');
   assert.equal(part.body, '2345');
+  await app.close();
+});
+
+test('typing the code opens the app at /app, the front page stays public, and signing out closes it', async () => {
+  const root = webRoot();
+  mkdirSync(path.join(root, 'landing'));
+  writeFileSync(path.join(root, 'landing', 'index.html'), '<div id="landing"></div>');
+  const app = await createApp({ webRoot: root, accessCode: code });
+  const enter = (payload: unknown, headers = {}) => app.inject({ method: 'POST', url: '/api/access', headers: { 'content-type': 'application/json', ...headers }, payload: JSON.stringify(payload) });
+  for (const payload of [{ code: 'wrong' }, { code: 7 }, {}, null]) {
+    const refused = await enter(payload);
+    assert.equal(refused.statusCode, 403);
+    assert.equal(refused.headers['set-cookie'], undefined);
+  }
+  assert.equal((await enter({ code }, { origin: 'https://elsewhere.example' })).statusCode, 403);
+  for (const method of ['GET', 'DELETE'] as const) assert.equal((await app.inject({ method, url: '/api/access' })).statusCode, 401);
+  const entered = await enter({ code: ` ${code} ` });
+  assert.equal(entered.statusCode, 200);
+  const set = String(entered.headers['set-cookie']), headers = { cookie: set.split(';')[0] };
+  assert.match(set, /HttpOnly/); assert.doesNotMatch(set, new RegExp(code));
+  assert.equal((await app.inject({ url: '/app', headers })).body, '<div id="root"></div>');
+  assert.equal((await app.inject({ url: '/', headers })).body, '<div id="landing"></div>');
+  assert.deepEqual((await app.inject({ url: '/api/access', headers })).json(), { gated: true });
+  const left = await app.inject({ method: 'DELETE', url: '/api/access', headers });
+  assert.match(String(left.headers['set-cookie']), new RegExp(`^${accessCookie}=; .*Max-Age=0`));
   await app.close();
 });

@@ -2,9 +2,11 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { originAllowed } from './access.ts';
 
-// Private access for a hosted demo: with ACCESS_CODE set, nothing is served (page, files, API, WebSockets) until the
-// browser holds the access cookie. Opening any address with ?k=<code> once sets it and reloads without the code.
+// Private access for a hosted demo: with ACCESS_CODE set, nothing of the app is served (page, files, API, WebSockets) until
+// the browser holds the access cookie. Typing the code on the page shown at /app sets it (POST /api/access), and so does
+// opening any address with ?k=<code> once, which reloads without the code.
 // Everyone else gets the public landing page (built into <webRoot>/landing, and only that folder is open to them), or a
 // small notice when it is not built. Changing the code invalidates every cookie handed out before.
 export const accessCookie = 't2u_access';
@@ -48,6 +50,9 @@ export function registerGate(app: FastifyInstance, code: string, webRoot?: strin
     else entry.count++;
   };
 
+  const setCookie = (request: FastifyRequest, reply: FastifyReply, value: string, maxAge: number) =>
+    reply.header('Set-Cookie', `${accessCookie}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${request.protocol === 'https' ? '; Secure' : ''}`);
+
   app.addHook('onRequest', async (request, reply) => {
     // The address never travels on to other sites, so a code in it cannot leak through a link.
     reply.header('Referrer-Policy', 'no-referrer');
@@ -59,18 +64,40 @@ export function registerGate(app: FastifyInstance, code: string, webRoot?: strin
       if (!same(offered, code)) { fail(request.ip, now); return restricted(request, reply, 403, landing); }
       failures.delete(request.ip);
       url.searchParams.delete('k');
-      const secure = request.protocol === 'https' ? '; Secure' : '';
-      reply.header('Set-Cookie', `${accessCookie}=${token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${secure}`);
-      return reply.header('Cache-Control', 'no-store').redirect(url.pathname + url.search, 303);
+      setCookie(request, reply, token, 31536000);
+      // The front page is the public one: a link with the code is for the app.
+      return reply.header('Cache-Control', 'no-store').redirect((url.pathname === '/' ? '/app' : url.pathname) + url.search, 303);
     }
     const held = cookieValue(request.headers.cookie);
     if (held && same(held, token)) return;
+    // The one door open to everyone; it checks the code itself (below).
+    if (request.method === 'POST' && request.url === '/api/access') return;
     // The landing page's own files are public (pages under /landing/ are, too). Judged on the path as the file server
     // will read it (decoded, dots resolved), so an encoded "..%2f" cannot reach the app's files from there.
     let route = '';
     try { route = path.posix.normalize(decodeURIComponent(url.pathname)); } catch { /* malformed: not public */ }
     if (landing && !route.includes('\\') && (route === '/landing' || route.startsWith('/landing/'))) return;
     return restricted(request, reply, 401, landing);
+  });
+
+  app.post('/api/access', { bodyLimit: 1024 }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    if (!originAllowed(request)) return reply.code(403).send({ error: 'Origin not allowed.' });
+    const now = Date.now(), offered = (request.body as { code?: unknown } | null)?.code;
+    if (blocked(request.ip, now)) return reply.code(429).send({ error: 'Too many attempts. Try again in 15 minutes.' });
+    if (typeof offered !== 'string' || !same(offered.trim(), code)) { fail(request.ip, now); return reply.code(403).send({ error: 'That code does not open the app.' }); }
+    failures.delete(request.ip);
+    setCookie(request, reply, token, 31536000);
+    return { ok: true };
+  });
+  // Reached only with the cookie: tells the app that there is something to sign out of.
+  app.get('/api/access', async (_request, reply) => { reply.header('Cache-Control', 'no-store'); return { gated: true }; });
+  // Signs this browser out; the others keep their cookie.
+  app.delete('/api/access', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    if (!originAllowed(request)) return reply.code(403).send({ error: 'Origin not allowed.' });
+    setCookie(request, reply, '', 0);
+    return { ok: true };
   });
 }
 

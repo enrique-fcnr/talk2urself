@@ -1,7 +1,8 @@
 # Deploy na AWS (Lightsail)
 
 Um servidor só serve a página, a API e as conversas por voz. O Caddy, na frente, cuida do HTTPS (obrigatório para o
-microfone). O acesso é restrito por código: só entra quem abrir o site uma vez com `?k=<código>`.
+microfone). O acesso é restrito por código: a página inicial é pública e o app, em `/app`, só abre para
+quem digitar o código ali ou abrir o site uma vez com `?k=<código>`.
 
 | Peça | Onde |
 |---|---|
