@@ -1,3 +1,4 @@
+import type { SttComparison } from '../../../shared/protocol';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useConversation } from './useConversation';
 import type { BrainProbe } from './avatar/kelly';
@@ -27,7 +28,7 @@ function Icon({ name }: { name: 'mic' | 'sun' | 'moon' | 'pause' | 'close' | 'pl
   </svg>;
 }
 export default function App() {
-  const { voiceClone, redoVoice, chooseVoice, state, connection, mode, text, transcript, error, send, waking, recording, starting, submitting, needsPlayback, recall, playbackRef, unlockAudio, playAnswer, micLevel, markScreen } = useConversation();
+  const { voiceClone, redoVoice, chooseVoice, state, connection, mode, text, transcript, error, send, waking, recording, starting, submitting, needsPlayback, recall, playbackRef, unlockAudio, playAnswer, micLevel, markScreen, sttTest } = useConversation();
   // Tapping the violet look's brain opens the memories inside it, growing out of the spot that was tapped.
   const brainProbe = useRef<BrainProbe | null>(null), brainLocator = useRef<(() => { x: number; y: number } | null) | null>(null), subjectTop = useRef<(() => number | null) | null>(null);
   const experience = useRef<HTMLElement>(null);
@@ -222,6 +223,7 @@ export default function App() {
       </div>
       {/* No status pill: Kelly's own motion and the captions show what is happening; screen readers still hear it. */}
       {started || leaving ? <span className="sr-only" role="status" aria-atomic="true">{activityLabel}</span> : null}
+      {sttTest ? <SttTest {...sttTest} /> : null}
       {started ? <Captions text={text} transcript={transcript} speaking={state === 'speaking' && !needsPlayback} thinking={state === 'thinking' || submitting} playbackRef={playbackRef} place={captionCentre} hint={recording ? hasSpoken ? 'Listening…' : 'Listening… just pause to send' : showTalkHint ? 'Go ahead, speak' : showBrainHint ? 'Tap the brain to see the memories' : undefined} hintArrow={!recording && !showTalkHint && showBrainHint} /> : null}
       {moment ? <p className="memory-moment" data-kind="new" key={moment.id} aria-hidden="true" style={{ left: moment.x, top: moment.y }}>
         <i /><strong>{moment.text}</strong>
@@ -230,4 +232,14 @@ export default function App() {
       {brainOrigin ? <Suspense fallback={null}><BrainView origin={brainOrigin} recall={recall} theme={theme} onClose={closeBrain} onLeave={() => setBrainOut(false)} /></Suspense> : null}
     </main>
   </div>;
+}
+
+// Local test of live transcription (STT_COMPARE=1): what each way understood, and how long after the end of the speech.
+function SttTest({ partial, result }: { partial: string; result: SttComparison | null }) {
+  const seconds = (ms: number | null) => ms === null ? 'falhou' : `${(ms / 1000).toFixed(2).replace('.', ',')} s`;
+  return <aside className="stt-test" aria-label="Transcription test">
+    <p><b>Ao vivo</b> {partial || '…'}</p>
+    <p><b>Streaming, final · {result ? seconds(result.liveMs) : '…'}</b> {result ? result.live ?? 'usou a gravação' : ''}</p>
+    <p><b>Atual · {result ? seconds(result.recordedMs) : '…'}</b> {result?.recorded ?? ''}</p>
+  </aside>;
 }

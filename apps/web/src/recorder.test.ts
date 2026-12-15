@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBargeDetector, createSpeechGate, quietPeak, recordMicrophone } from './recorder.ts';
+import { createBargeDetector, createSpeechGate, createSpeechStart, pauseWatch, quietPeak, recordMicrophone } from './recorder.ts';
 
 test('a gravação informa o pico de volume para detectar microfone mudo', async (t) => {
   const descriptors = ['navigator', 'MediaRecorder', 'AudioContext'].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
@@ -101,10 +101,35 @@ test('barge-in: o eco baixo da fala do clone não interrompe; a voz do usuário 
   assert.equal(run(voice, .12, .4), true, 'fala clara por ~0,3 s interrompe');
 });
 
+test('o começo da fala é o primeiro som, mesmo quando a interrupção demora a ser confirmada', () => {
+  const detector = createBargeDetector(), start = createSpeechStart();
+  let now = 0, fired = 0;
+  const slice = (rms: number) => { now += 50; const cut = detector.update(rms, .05); start.hear(detector.hearing, now); if (cut && !fired) fired = now; };
+  for (let i = 0; i < 14; i++) slice(.002);
+  slice(.2); for (let i = 0; i < 30; i++) slice(.002);
+  const began = now;
+  // Natural speech: bursts of 0.2 s with dips between syllables.
+  for (let i = 0; i < 40 && !fired; i++) slice(i % 5 < 4 ? .12 : .01);
+  assert.ok(fired - began > 350, 'os intervalos entre sílabas atrasam a confirmação');
+  assert.equal(start.at, began + 50 - 350, 'mas a fala é enviada desde o primeiro som, sem o ruído solto de antes');
+});
+
 test('gravação que assume a interrupção já começa falando e termina na pausa', () => {
   const gate = createSpeechGate({ speaking: true, floor: .01 });
   assert.equal(gate.state, 'speaking');
   let state = gate.update(.1, .5);
   for (let t = 0; t < 1.4; t += .1) state = gate.update(.005, .1);
   assert.equal(state, 'done');
+});
+
+test('a pausa no fim da fala continua valendo quando o turno termina', () => {
+  const said: boolean[] = [], watch = pauseWatch((paused) => said.push(paused)), gate = createSpeechGate();
+  const step = (rms: number) => { gate.update(rms, .05); watch(gate.state, gate.quiet); };
+  for (let i = 0; i < 6; i++) step(.002);
+  for (let i = 0; i < 12; i++) step(.1);
+  for (let i = 0; i < 8; i++) step(.002);
+  for (let i = 0; i < 4; i++) step(.1);
+  for (let i = 0; i < 20; i++) step(.002);
+  assert.equal(gate.state, 'done');
+  assert.deepEqual(said, [true, false, true], 'pausou, voltou a falar, pausou de novo e terminou: nada de "voltou" no fim');
 });

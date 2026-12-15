@@ -7,6 +7,7 @@ import { createMemoryService, readMemoryConfig } from './memory.ts';
 import { serializeDiagnostic, type MemoryDiagnosticRecord } from './memory-diagnostics.ts';
 import { readAccessCode } from './gate.ts';
 import { createVoiceLog } from './voice-log.ts';
+import { createLiveTranscriber } from './stt-live.ts';
 
 const config = readVoiceConfig();
 const memoryConfig = config ? readMemoryConfig() : null;
@@ -33,6 +34,11 @@ const app = await createApp({
   cloner,
   // The clone's voice as heard, kept two weeks for putting it back under screen recordings of the iPhone.
   voiceLog: config ? createVoiceLog('.local/voice-log') : undefined,
+  // Transcribes while the user talks, unless STT_STREAMING=0. STT_COMPARE=1 (local tests): also the current way, side by side.
+  liveStt: config && process.env.STT_STREAMING !== '0' ? (onPartial) => createLiveTranscriber(config.openaiKey, onPartial) : undefined,
+  onSttComparison: config && process.env.STT_STREAMING !== '0' && process.env.STT_COMPARE === '1' ? (record) => {
+    try { mkdirSync('.local', { recursive: true }); appendFileSync('.local/stt-comparison.jsonl', JSON.stringify({ at: new Date().toISOString(), ...record }) + '\n'); } catch { /* best effort */ }
+  } : undefined,
   onUsage: logUsage,
   // WS_DEBUG=1 (set by npm run dev): a log of the conversation protocol, to diagnose turn-taking.
   onDebug: process.env.WS_DEBUG === '1' ? (record) => {

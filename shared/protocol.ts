@@ -15,6 +15,7 @@ export type Health = { ok: true; mode: 'demo' | 'voice'; model: string | null };
 // Saved facts the server pulled in to answer the current question; the brain view lights them up.
 export type RecalledMemory = { slot: string; value: string };
 export const maxRecalled = 20;
+export type SttComparison = { type: 'stt-comparison'; live: string | null; liveMs: number | null; recorded: string; recordedMs: number };
 export type ServerEvent =
   | { type: 'state'; state: ConversationState; text: string }
   // language: the language the user spoke in (their take then feeds that language's voice clone).
@@ -27,6 +28,10 @@ export type ServerEvent =
   // The reply has no more segments than these (sent when the last one went out before that was known).
   | { type: 'speech-end'; segments: number }
   | { type: 'recall'; memories: RecalledMemory[] }
+  // Live transcription: what was understood so far, while the user still talks.
+  | { type: 'partial'; text: string }
+  // STT_COMPARE=1 (local tests): the same speech through live transcription and through the whole recording.
+  | SttComparison
   | { type: 'usage'; usage: Usage }
   | { type: 'error'; message: string };
 
@@ -46,16 +51,23 @@ export function parseClientCommand(raw: string): ClientCommand | null {
   }
 }
 
+// Live transcription: PCM pieces (binary, 16-bit mono 24 kHz) follow until the turn's audio-input.
+export function isSttStart(raw: string): boolean {
+  try { const value: unknown = JSON.parse(raw); return isRecord(value) && value.type === 'stt-start'; } catch { return false; }
+}
+
 // While a reply plays, the page reports each segment it starts (so the next one is voiced) and an interruption,
 // with how many characters of the reply the user heard.
 // user-speaking: the user started talking (a turn held as unfinished then waits for the rest).
-export type SpeechProgress = { type: 'playing'; segment: number } | { type: 'interrupt'; heard: number } | { type: 'user-speaking' };
+// user-paused / user-resumed: they went quiet, which may be the end of their turn, or went on talking.
+export type SpeechProgress = { type: 'playing'; segment: number } | { type: 'interrupt'; heard: number } | { type: 'user-speaking' } | { type: 'user-paused' } | { type: 'user-resumed' };
 export function parseSpeechProgress(raw: string): SpeechProgress | null {
   try {
     const value: unknown = JSON.parse(raw);
     if (!isRecord(value)) return null;
     if (value.type === 'playing' && Number.isSafeInteger(value.segment) && Number(value.segment) >= 0 && Number(value.segment) < 200) return { type: 'playing', segment: Number(value.segment) };
     if (value.type === 'user-speaking') return { type: 'user-speaking' };
+    if (value.type === 'user-paused' || value.type === 'user-resumed') return { type: value.type };
     if (value.type === 'interrupt' && typeof value.heard === 'number' && Number.isFinite(value.heard) && value.heard >= 0 && value.heard <= 4000) return { type: 'interrupt', heard: value.heard };
     return null;
   } catch { return null; }
@@ -108,6 +120,9 @@ export function parseServerEvent(raw: string): ServerEvent | null {
     const value: unknown = JSON.parse(raw);
     if (!isRecord(value)) return null;
     if (value.type === 'transcript' && typeof value.text === 'string') return { type: 'transcript', text: value.text, ...(value.language === 'en' || value.language === 'pt' ? { language: value.language } : {}) };
+    if (value.type === 'partial' && typeof value.text === 'string') return { type: 'partial', text: value.text };
+    if (value.type === 'stt-comparison' && typeof value.recorded === 'string' && typeof value.recordedMs === 'number') return { type: 'stt-comparison',
+      live: typeof value.live === 'string' ? value.live : null, liveMs: typeof value.liveMs === 'number' ? value.liveMs : null, recorded: value.recorded, recordedMs: value.recordedMs };
     if (value.type === 'speech-end' && Number.isSafeInteger(value.segments) && Number(value.segments) > 0) return { type: 'speech-end', segments: Number(value.segments) };
     if (value.type === 'audio-done' && Number.isSafeInteger(value.segment) && Number(value.segment) >= 0) {
       const phonemes = parsePhonemeCues(value.phonemes);

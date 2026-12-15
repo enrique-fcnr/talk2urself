@@ -31,3 +31,17 @@ test('[dormir] marca a despedida e não é lida em voz alta', async () => {
   assert.equal(wantsSleep('Durma bem hoje, viu?'), false);
   assert.equal(extractGestures('Até amanhã. [dormir]').text, 'Até amanhã.');
 });
+
+test('marcas de emoção saem da fala e valem até a próxima marca', async () => {
+  const { extractSpeech, emotionAt } = await import('./gestures.ts');
+  const speech = extractSpeech('[excited] Que notícia boa! [concorda] Faz sentido. [sympathetic] Mas sinto muito pelo resto.');
+  assert.equal(speech.text, 'Que notícia boa! Faz sentido. Mas sinto muito pelo resto.');
+  assert.deepEqual(speech.gestures.map((cue) => cue.gesture), ['nod']);
+  assert.deepEqual(speech.emotions.map((cue) => cue.emotion), ['excited', 'sympathetic']);
+  const total = speech.text.length, end = (part: string) => speech.text.indexOf(part) + part.length;
+  assert.equal(emotionAt(speech.emotions, end('Que notícia boa!'), total), 'excited');
+  assert.equal(emotionAt(speech.emotions, end('Faz sentido.'), total), 'excited', 'sem marca nova, o tom continua');
+  assert.equal(emotionAt(speech.emotions, total, total), 'sympathetic');
+  assert.equal(emotionAt([], 10, 20, 'calm'), 'calm', 'o tom da fala anterior passa adiante');
+  assert.deepEqual(extractSpeech('[furioso] Sem emoção válida.').emotions, [], 'só emoções da lista');
+});

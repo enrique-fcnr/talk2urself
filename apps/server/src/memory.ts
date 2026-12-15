@@ -144,13 +144,25 @@ export function validateLearning(value: unknown, user: string, history: Message[
   return { summary: value.summary.trim(), updates };
 }
 
+// What the model reads about the user. Each fact goes once, under its category, as key: value, without the evidence and
+// dates kept in the database. The parts that rarely change come first and in a stable order (oldest fact first), so the
+// provider can reuse its cache of the prompt's beginning; what changes every turn (summary, gaps, date) comes last.
 // With a reply language, expressions learned in the other language are left out (see speech-language.ts).
 export function memoryContextText(context: MemoryContext, language?: SpeechLanguage): string {
-  const pick = <T extends { slot: string; category?: string | null }>(items: T[]) => language ? forLanguage(items, language) : items;
-  return JSON.stringify({ referenceDate: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }), summary: context.summary, profile: pick(context.profile), relevant: pick(context.relevant),
-    categories: context.categories?.map(({ key, label, description }) => ({ key, label, description })), catalog: context.catalog && pick(context.catalog),
+  const facts = new Map<string, { slot: string; category?: string | null; value: string; status: string; basis?: string; recordedAt?: string }>();
+  for (const item of [...(context.catalog ?? []), ...context.relevant, ...context.profile]) facts.set(item.slot, { ...facts.get(item.slot), ...item });
+  const ordered = [...facts.values()].sort((a, b) => (a.recordedAt ?? '').localeCompare(b.recordedAt ?? '') || a.slot.localeCompare(b.slot));
+  const memories: Record<string, Record<string, string>> = {}, declined: Record<string, string> = {};
+  for (const item of language ? forLanguage(ordered, language) : ordered) {
+    const category = item.category ?? 'sem_categoria';
+    if (item.status === 'declined') declined[item.slot] = category;
+    else (memories[category] ??= {})[item.slot] = item.basis === 'observed' ? `(padrão observado) ${item.value}` : item.value;
+  }
+  return JSON.stringify({ memories, ...(Object.keys(declined).length ? { declined } : {}),
+    categories: context.categories?.map(({ key, label, description }) => ({ key, label, description })),
     gaps: context.gaps.map((slot) => ({ slot, topic: initialCategories.find(([key]) => key === slot)?.[2] ?? profileSlots[slot as keyof typeof profileSlots] })),
-    ...(context.identityGaps?.length ? { identidadeEmFormacao: context.identityGaps } : {}) });
+    ...(context.identityGaps?.length ? { identidadeEmFormacao: context.identityGaps } : {}),
+    referenceDate: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }), summary: context.summary });
 }
 
 export const learningSchema = {
@@ -335,7 +347,7 @@ export function createMemoryService(config: MemoryConfig, fetcher: typeof fetch 
     },
     async vectors(signal) {
       // A identidade vem da configuração do servidor, nunca de um parâmetro do navegador.
-      const limit = 200;
+      const limit = 500;
       const query = new URLSearchParams({ select: 'id,slot,value,evidence,basis,created_at,embedding,talk_categories(key,label,color)',
         user_id: `eq.${config.userId}`, active: 'eq.true', status: 'eq.known',
         order: 'created_at.desc,id.asc', limit: String(limit + 1) });

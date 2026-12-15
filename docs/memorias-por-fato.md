@@ -17,7 +17,7 @@ Lacunas indicam assuntos sem relatos; ter uma informação numa categoria não s
 conhecer todos os aspectos daquele assunto. A IA deve reconhecer o que não foi contado.
 
 O RAG recupera fatos semelhantes usando os vetores originais. Perfil básico, resumo,
-mensagens recentes e catálogo de até 200 fatos completam o contexto. Categoria não é
+mensagens recentes e catálogo de até 500 fatos completam o contexto. Categoria não é
 um filtro obrigatório do RAG: perguntas podem cruzar trabalho, família e objetivos.
 Quando esse catálogo crescer além do limite, será preciso evoluir a deduplicação antes
 de prometer reconhecimento de todas as memórias antigas.

@@ -272,14 +272,14 @@ test('mapa lê somente vetores ativos do usuário local, aceita serialização p
   const fetcher: typeof fetch = async (url, init) => {
     requested = String(url); auth = new Headers(init?.headers);
     assert.equal(init?.method, undefined);
-    return Response.json(Array.from({ length: 201 }, (_, i) => ({ id: String(i), slot: 'interests', value: 'Bola', evidence: 'gosto de jogar bola',
+    return Response.json(Array.from({ length: 501 }, (_, i) => ({ id: String(i), slot: 'interests', value: 'Bola', evidence: 'gosto de jogar bola',
       basis: 'stated', created_at: '2026-10-08', embedding: invalid ? '[1,2]' : i % 2 ? Array(1536).fill(0.1) : JSON.stringify(Array(1536).fill(0.1)) })));
   };
   const service = createMemoryService({ url: 'https://example.supabase.co', secret: 'sb_secret_test', userId, openaiKey: 'openai_test' }, fetcher);
   const result = await service.vectors(new AbortController().signal);
   const params = new URL(requested).searchParams;
   assert.equal(params.get('user_id'), `eq.${userId}`); assert.equal(params.get('active'), 'eq.true'); assert.equal(params.get('status'), 'eq.known');
-  assert.equal(auth!.get('apikey'), 'sb_secret_test'); assert.equal(result.items.length, 200); assert.equal(result.truncated, true);
+  assert.equal(auth!.get('apikey'), 'sb_secret_test'); assert.equal(result.items.length, 500); assert.equal(result.truncated, true);
   assert.equal(result.items[0].embedding.length, 1536); assert.equal(requested.includes('openai'), false);
   invalid = true; await assert.rejects(service.vectors(new AbortController().signal), /formato de vetores inválido/);
 });
@@ -315,4 +315,23 @@ test('o núcleo de identidade lista o que falta, e uma recusa explícita também
   const text = memoryContextText({ summary: '', profile: [], relevant: [], recent: [], version: 0, gaps: [], identityGaps: ['saúde e como se cuida'] });
   assert.match(text, /"identidadeEmFormacao":\["saúde e como se cuida"\]/);
   assert.doesNotMatch(memoryContextText({ summary: '', profile: [], relevant: [], recent: [], version: 0, gaps: [], identityGaps: [] }), /identidadeEmFormacao/);
+});
+
+test('o texto da memória leva cada fato uma vez só, sem provas nem datas, com a parte fixa primeiro', async () => {
+  const { memoryContextText } = await import('./memory.ts');
+  const fact = (slot: string, category: string, value: string, more = {}) => ({ slot, category, value, evidence: `prova de ${slot}`, basis: 'stated', status: 'known' as const, recordedAt: '2026-11-07T10:00:00Z', ...more });
+  const work = fact('memory.trabalho', 'work', 'Trabalha na ShiftLabs.'), newer = fact('memory.cargo', 'work', 'É Product Engineer.', { recordedAt: '2026-11-08T10:00:00Z' });
+  const habit = fact('memory.po', 'expressions', 'Usa pô.', { basis: 'observed' }), refused = fact('memory.saude', 'health', '', { status: 'declined' });
+  const old = { slot: 'memory.antiga', category: 'goals', value: 'Só está no catálogo.', status: 'known' as const };
+  const context = { summary: 'Resumo A', profile: [newer, work, habit, refused], relevant: [work], recent: [], version: 1, gaps: [],
+    catalog: [...[work, newer, habit].map(({ slot, category, value, status }) => ({ slot, category, value, status })), old] };
+  const text = memoryContextText(context), sent = JSON.parse(text);
+  assert.deepEqual(sent.memories, { goals: { 'memory.antiga': 'Só está no catálogo.' }, work: { 'memory.trabalho': 'Trabalha na ShiftLabs.', 'memory.cargo': 'É Product Engineer.' },
+    expressions: { 'memory.po': '(padrão observado) Usa pô.' } });
+  assert.deepEqual(sent.declined, { 'memory.saude': 'health' });
+  assert.equal(text.split('Trabalha na ShiftLabs.').length, 2, 'O fato aparece uma única vez.');
+  assert.doesNotMatch(text, /prova de|2026-11-07/);
+  // Only the end of the text changes when the summary does, whatever order the facts arrive in.
+  const next = memoryContextText({ ...context, summary: 'Outro resumo', profile: [...context.profile].reverse() });
+  assert.equal(next.slice(0, next.indexOf('"referenceDate"')), text.slice(0, text.indexOf('"referenceDate"')));
 });

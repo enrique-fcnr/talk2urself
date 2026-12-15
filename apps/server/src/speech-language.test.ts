@@ -30,5 +30,12 @@ test('the reply context only carries expressions of the reply language', () => {
   assert.doesNotMatch(memoryContextText(context, 'en'), /Usa pô/);
   assert.match(memoryContextText(context, 'en'), /Usa like/);
   assert.doesNotMatch(memoryContextText(context, 'pt'), /Usa like/);
-  assert.match(memoryContextText(context), /Usa pô.*Usa like/);
+  assert.match(memoryContextText(context), /Usa like.*Usa pô/);
+});
+
+test('words shared by both languages do not tip a Portuguese sentence into English', () => {
+  assert.equal(detectSpeechLanguage('Meu chefe me demitiu ontem do nada.', 'pt'), 'pt');
+  assert.equal(detectSpeechLanguage('Meu chefe me demitiu ontem do nada.', 'en'), 'pt');
+  assert.equal(detectSpeechLanguage('Do you know me?', 'pt'), 'en');
+  assert.equal(detectSpeechLanguage('No, I do not.', 'pt'), 'en');
 });

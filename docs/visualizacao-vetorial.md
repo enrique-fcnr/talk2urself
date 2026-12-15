@@ -11,7 +11,7 @@ credenciais diretas de PostgreSQL. Aproveita a conexão já configurada no servi
 
 ## O que você vê
 
-- Até 200 memórias ativas mais recentes do usuário local; recusas e versões antigas ficam fora do gráfico.
+- Até 500 memórias ativas mais recentes do usuário local; recusas e versões antigas ficam fora do gráfico.
 - Cada ponto representa um fato duradouro independente, não cada frase pronunciada.
 - Categorias são etiquetas: vários fatos podem ter a mesma categoria e a mesma cor.
 - Os botões de categorias filtram pontos sem recalcular suas posições.

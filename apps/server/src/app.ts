@@ -1,10 +1,16 @@
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
-import { maxRecalled, maxRecordingBytes, parseAudioInput, parseClientCommand, parseScreenMark, parseSpeechProgress, parseVoicePlayed, type AudioInput, type ConversationState, type ServerEvent, type Usage } from '../../../shared/protocol.ts';
-import { extractGestures, wantsSleep } from '../../../shared/gestures.ts';
+import { maxRecalled, maxRecordingBytes, parseAudioInput, parseClientCommand, parseScreenMark, parseSpeechProgress, parseVoicePlayed, type AudioInput, type ConversationState, type ServerEvent, type Usage, isSttStart, type SttComparison } from '../../../shared/protocol.ts';
+import { liveTranscriptionModel, maxPcmBytes, pcmToWav, type LiveTranscriber } from './stt-live.ts';
+import { emotionAt, extractSpeech, wantsSleep, type EmotionCue, type SpeechEmotion } from '../../../shared/gestures.ts';
 import { openaiTranscriptionModel, type Message, type VoiceProvider } from './voice.ts';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { MemoryService, StoredMemory } from './memory.ts';
+import { createMemoryPreload } from './memory-preload.ts';
+import { createFiller, withoutReaction, type Lead } from './filler.ts';
+import { softEnding } from './soft-end.ts';
+import { hasContinuity } from './character.ts';
 import type { WebSocket } from 'ws';
 import { emitDiagnostic, type DiagnosticSink, type DiagnosticStage, type MemoryDiagnosticRecord } from './memory-diagnostics.ts';
 import { createLanguageWorker } from './language-worker.ts';
@@ -36,6 +42,10 @@ export function userMessage(error: unknown) {
 export async function createApp(options: { voice?: VoiceProvider; memory?: MemoryService; onUsage?: (record: Record<string, string | number>) => void; onMemoryDiagnostic?: (record: MemoryDiagnosticRecord) => void; webRoot?: string; cloner?: VoiceCloner;
   // voiceLog: a copy of the clone's voice as heard, for putting it back under a screen recording (see voice-log.ts).
   voiceLog?: VoiceLog;
+  // fillers: a short line before answers that need one (see filler.ts); on by default with live transcription.
+  fillers?: boolean;
+  // liveStt: transcribe while the user talks (see stt-live.ts). onSttComparison: also transcribe the recording, to compare.
+  liveStt?: (onPartial: (text: string) => void) => LiveTranscriber; onSttComparison?: (record: SttComparison) => void;
   // Development only: each message the page sends and each state the server enters, without any content.
   onDebug?: (record: Record<string, string | number>) => void;
   // accessCode: only browsers that opened the site with ?k=<code> get in (see gate.ts).
@@ -46,6 +56,8 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
   if (options.accessCode) registerGate(app, options.accessCode, options.webRoot);
   if (options.webRoot) registerWeb(app, options.webRoot);
   const viewers = new Set<WebSocket>();
+  // Counts every write to memory, by any conversation: a context read before the last one is outdated.
+  let memoryWrites = 0;
   const notifyMemories = () => { for (const viewer of viewers) if (viewer.readyState === 1) viewer.send(JSON.stringify({ type: 'memory-sync' })); };
   const languageWorker = options.voice?.observeLanguage && options.memory?.saveLanguage
     ? createLanguageWorker(options.voice, options.memory, notifyMemories) : undefined;
@@ -77,7 +89,8 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
   app.addHook('onClose', async () => { for (const socket of viewers) socket.close(); viewers.clear(); });
 
   app.get('/api/health', async () => ({ ok: true, mode: options.voice ? 'voice' : 'demo', model: options.voice?.model ?? null,
-    ...(options.memory ? { memory: 'configured' } : {}), ...(options.cloner ? { voiceClone: options.cloner.status() } : {}) }));
+    ...(options.memory ? { memory: 'configured' } : {}), ...(options.cloner ? { voiceClone: options.cloner.status() } : {}),
+    ...(options.liveStt ? { liveStt: true, sttComparison: !!options.onSttComparison } : {}) }));
   // Voice cloning (VOICE_CLONING=1): the page sends each clean take of the user's speech as 16-bit mono WAV.
   app.addContentTypeParser('audio/wav', { parseAs: 'buffer', bodyLimit: 2 * 1024 * 1024 }, (_request, body, done) => done(null, body));
   app.get('/api/voice', async (request, reply) => {
@@ -131,6 +144,14 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
     let state: ConversationState = 'idle';
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pendingAudio: AudioInput | null = null;
+    // Live transcription of the turn being spoken: streaming while its audio pieces arrive, liveText once the turn ended.
+    // audio: the same speech as WAV, for the fallback: unlike the page's recording, it has the start of an interruption.
+    type LiveText = { text: Promise<{ text: string; seconds: number; ms: number } | undefined>; audio: Buffer };
+    let pieces: Buffer[] = [];
+    // partial: what live transcription understood of the speech under way.
+    let partial = '';
+    const live = options.liveStt?.((text) => { partial = text; send({ type: 'partial', text }); });
+    let streaming = false, liveText: LiveText | undefined;
     let controller: AbortController | undefined;
     let generation = 0;
     const history: Message[] = [];
@@ -144,7 +165,9 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
     // next one only when it starts playing the previous; nothing more is voiced after an interruption.
     // sleep: the user said goodbye, so the clone falls asleep once this reply has been heard.
     // onCut: how an interruption shortens what the turn remembers having said.
-    type Spoken = SpeechSegment & { gestures: GestureCue[] };
+    // prepared: audio voiced ahead of time (the line said before an answer), played back as it is generated.
+    type Prepared = { chunks: Buffer[]; listeners: Set<(pcm: Buffer) => void>; done: Promise<TimedSpeech> };
+    type Spoken = SpeechSegment & { gestures: GestureCue[]; prepared?: Prepared; emotion?: SpeechEmotion };
     // active: speaking has started (with the first piece of audio); before that the speech is being prepared.
     // userText/turnId: what the user said for this reply, and its saved turn (for a continuation).
     type Speech = { text: string; segments: Spoken[]; complete: boolean; active: boolean; next: number; sent: number; wanted: number; sleep?: boolean; userText?: string; turnId?: string;
@@ -153,6 +176,37 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
     let speech: Speech | undefined, preparing: Speech | undefined;
     // The previous turn's memory write, which the next turn waits for before reading memory.
     let saving: Promise<void> = Promise.resolve();
+    // The cut of an interrupted reply, in the saved turn: until it lands, memory says the user heard all of it.
+    let trimming: Promise<void> = Promise.resolve();
+    const settled = async () => { const turn = saving; await turn; await Promise.race([trimming, delay(3000, undefined, { ref: false })]); };
+    const ahead = options.voice && options.memory?.loadBase
+      ? createMemoryPreload({ load: (signal) => options.memory!.loadBase!(signal), settled, writes: () => memoryWrites }) : undefined;
+    // The user started talking: memory is read meanwhile. When they are picking up a sentence the clone answered too
+    // early, that turn is erased first, so memory is read after it, at the end of the speech.
+    // The line said before an answer: written and voiced while the user is quiet, and said once their turn ended.
+    const prepared = new Map<string, Prepared>();
+    const filler = options.voice?.lead && live && options.fillers !== false ? createFiller({
+      onSkip: (reason, detail) => debug({ event: 'lead-skipped', reason, ...detail }),
+      // The very first conversation opens with the clone introducing itself.
+      silent: () => { const known = ahead?.peek(); return !history.length && !openingText && (!known || !hasContinuity(known)); },
+      write: async (heard, speech, used, signal) => {
+        const known = ahead?.peek();
+        const recent = known?.recent.length ? known.recent : history, started = Date.now();
+        const expressions = (known?.profile ?? []).filter((item) => item.status === 'known' && ['expressions', 'speaking_preferences'].includes(item.category ?? '')).map((item) => item.value);
+        const result = await options.voice!.lead!(heard, recent, expressions, used, speech, signal);
+        recordUsage('llm-lead', { inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedTokens: result.cachedTokens }, started);
+        return { text: result.text, emotion: result.emotion };
+      },
+      voice: (lead, signal) => {
+        const item: Prepared = { chunks: [], listeners: new Set(), done: undefined as never };
+        // Its end fades into a short breath instead of stopping dead before the answer.
+        const soft = softEnding((pcm) => { item.chunks.push(pcm); for (const listener of item.listeners) listener(pcm); });
+        item.done = voiceSegment(lead.text, signal, (pcm) => soft.push(pcm), lead.language, lead.emotion).then((timed) => { soft.end(); return timed; });
+        item.done.catch(() => { prepared.delete(lead.text); });
+        prepared.set(lead.text, item);
+      },
+    }) : undefined;
+    function readAhead() { if (state === 'listening' && !continuing) ahead?.start(); }
     // held: a turn that ended mid-sentence ("e…", "mas…"), waiting a moment for the rest. continuing: the user cut the
     // clone off during its first sentence, so what they say next completes what they had said, not a new turn.
     let held: { text: string } | undefined, holdTimer: ReturnType<typeof setTimeout> | undefined, holds = 0;
@@ -180,26 +234,27 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
       generation++;
       controller?.abort();
       controller = undefined;
+      streaming = false; liveText = undefined; pieces = []; live?.close(); ahead?.drop(); filler?.reset(); prepared.clear();
       pendingAudio = null;
       clearTimer();
     }
     function recordUsage(service: string, metrics: Record<string, string | number>, started: number) {
       send({ type: 'usage', usage: { ...usage } });
-      options.onUsage?.({ service, model: service.startsWith('llm') ? options.voice!.model : service === 'stt' ? openaiTranscriptionModel : 'sonic-3.6', elapsedMs: Date.now() - started, ...metrics });
+      options.onUsage?.({ service, model: service.startsWith('llm') ? options.voice!.model : service === 'stt' ? openaiTranscriptionModel : service === 'stt-live' ? liveTranscriptionModel : 'sonic-3.6', elapsedMs: Date.now() - started, ...metrics });
     }
-    async function voiceSegment(text: string, signal: AbortSignal, onChunk?: (pcm: Buffer) => void): Promise<TimedSpeech> {
+    async function voiceSegment(text: string, signal: AbortSignal, onChunk?: (pcm: Buffer) => void, speech = language, emotion?: SpeechEmotion): Promise<TimedSpeech> {
       const voice = options.voice!, started = Date.now();
-      const timed = voice.speakTimed ? await voice.speakTimed(text, signal, language, onChunk)
-        : await voice.speak(text, signal, language).then((audio) => { onChunk?.(audio.subarray(44)); return { audio, phonemes: [] }; });
+      const timed = voice.speakTimed ? await voice.speakTimed(text, signal, speech, onChunk, emotion)
+        : await voice.speak(text, signal, speech).then((audio) => { onChunk?.(audio.subarray(44)); return { audio, phonemes: [] }; });
       // Speech that arrives after the turn was cancelled is dropped, as before, without another message to the page.
       signal.throwIfAborted();
       usage.ttsCharacters += Array.from(text).length;
       recordUsage('tts', { characters: Array.from(text).length, phonemes: timed.phonemes.length }, started);
       return timed;
     }
-    // Segments with their gesture cues, from a whole spoken text.
-    function spokenSegments(text: string, gestures: GestureCue[], continuing = false): Spoken[] {
-      return splitSpeech(text, continuing).map((segment) => ({ ...segment, gestures: segmentGestures(gestures, segment, text.length) }));
+    // Segments with their gesture cues and tone, from a whole spoken text. carried: the tone the speech before it ended in.
+    function spokenSegments(text: string, gestures: GestureCue[], continuing = false, emotions: EmotionCue[] = [], carried?: SpeechEmotion): Spoken[] {
+      return splitSpeech(text, continuing, emotions.map(({ at }) => at * text.length)).map((segment) => ({ ...segment, gestures: segmentGestures(gestures, segment, text.length), emotion: emotionAt(emotions, segment.to, text.length, carried) }));
     }
     function newSpeech(text: string, segments: Spoken[], complete: boolean, onCut?: (kept: string) => void): Speech {
       preparing?.controller.abort();
@@ -232,11 +287,25 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
           last: current.complete && index === current.segments.length - 1, from: segment.from, to: segment.to, ...(clip ? { clip } : {}) });
         return true;
       };
-      const timed = await voiceSegment(segment.text, current.controller.signal, (pcm) => {
+      const onChunk = (pcm: Buffer) => {
         if (!announce()) return;
         socket.send(pcm, { binary: true });
         if (clip) options.voiceLog?.chunk(clip, pcm);
-      });
+      };
+      const early = segment.prepared;
+      if (early) { early.chunks.forEach(onChunk); early.listeners.add(onChunk); }
+      // The last part of an answer fades out instead of stopping dead (the line before an answer already does, see
+      // softEnding). Whether this part is the last may only be known once the model finishes writing, so its tail waits
+      // for that, but never past the moment the page could need it: not before its first audio plus what came before it.
+      const soft = early ? undefined : softEnding(onChunk, { breathMs: 0 });
+      let firstAt = 0;
+      const timed = early ? await early.done.finally(() => early.listeners.delete(onChunk))
+        : await voiceSegment(segment.text, current.controller.signal, (pcm) => { firstAt ||= Date.now(); soft!.push(pcm); }, language, segment.emotion);
+      if (soft) {
+        const needed = firstAt + soft.sentMs - 150;
+        while (!current.complete && Date.now() < needed && !current.controller.signal.aborted) await delay(20);
+        soft.end({ fade: current.complete && index === current.segments.length - 1, breath: false });
+      }
       if (!announce()) return;
       send({ type: 'audio-done', segment: index, phonemes: timed.phonemes });
     }
@@ -304,8 +373,8 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
         if (answer.inputTokens || answer.outputTokens) recordUsage('llm', { inputTokens: answer.inputTokens, outputTokens: answer.outputTokens, cachedTokens: answer.cachedTokens }, started);
         if (!valid()) return;
         // Gesture marks become animation cues and never reach the voice, the screen or the history.
-        const spoken = extractGestures(answer.text);
-        const segments = spokenSegments(spoken.text, spoken.gestures);
+        const spoken = extractSpeech(answer.text);
+        const segments = spokenSegments(spoken.text, spoken.gestures, false, spoken.emotions);
         // A abertura não inventa uma fala do usuário e não grava fatos no banco.
         openingText = spoken.text;
         introduced = true;
@@ -320,7 +389,8 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
       } finally { if (controller === active) controller = undefined; }
     }
     // audio + input: a recording to transcribe; without them, the turn held as unfinished is answered as it is.
-    async function respond(audio: Buffer | null, input: AudioInput | null) {
+    // spokenText: what live transcription understood (undefined when it failed or is off).
+    async function respond(audio: Buffer | null, input: AudioInput | null, spokenText?: LiveText) {
       const voice = options.voice!;
       const current = ++generation;
       const active = new AbortController();
@@ -331,7 +401,7 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
       changeState('thinking');
       // Turns are chained from their start: this one reads memory only once the previous one has written it, and the
       // next one waits for this one the same way (until its memory is written, even if that happens in the background).
-      const previous = saving;
+      const previous = settled();
       let turnDone!: () => void;
       saving = new Promise<void>((resolve) => { turnDone = resolve; });
       await previous;
@@ -361,21 +431,31 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
         const resumed = continuing, before = held?.text;
         continuing = undefined; held = undefined; clearHold();
         if (resumed) {
-          if (resumed.turnId && options.memory?.forgetTurn) await options.memory.forgetTurn(resumed.turnId, active.signal).catch(() => {});
+          if (resumed.turnId && options.memory?.forgetTurn) { await options.memory.forgetTurn(resumed.turnId, active.signal).catch(() => {}); memoryWrites++; }
           let at = history.length - 1;
           while (at >= 0 && !(history[at].role === 'user' && history[at].content === resumed.text)) at--;
           if (at >= 0) history.splice(at, 2);
           if (!valid()) return;
         }
-        // What memory holds does not depend on what was said: it loads while the speech is transcribed.
-        const base = options.memory?.loadBase?.(active.signal);
+        // What memory holds does not depend on what was said: it was read while the user talked, or is read now.
+        const base = ahead?.take(active.signal);
         base?.catch(() => { /* Reported when the turn awaits it. */ });
         let heard = '';
         if (audio && input) {
-          const transcript = await voice.transcribe(audio, input.mime, active.signal);
+          const recorded = () => { const from = Date.now(); return (spokenText ? voice.transcribe(spokenText.audio, 'audio/wav', active.signal) : voice.transcribe(audio, input.mime, active.signal)).then((result) => ({ ...result, ms: Date.now() - from })); };
+          // Comparing: both run at once, and the live text still answers the turn.
+          const comparison = options.onSttComparison ? recorded() : undefined;
+          comparison?.catch(() => { /* Reported below if the turn needs it. */ });
+          const streamed = await spokenText?.text;
+          if (comparison) void comparison.then((result) => {
+            const record: SttComparison = { type: 'stt-comparison', live: streamed?.text ?? null, liveMs: streamed?.ms ?? null, recorded: result.text, recordedMs: result.ms };
+            send(record); options.onSttComparison!(record);
+          }).catch(() => {});
+          // Nothing understood live: the recording has the last word.
+          const transcript = streamed?.text ? streamed : await (comparison ?? recorded());
           const seconds = transcript.seconds || input.seconds;
           usage.sttSeconds += seconds;
-          recordUsage('stt', { seconds, secondsSource: transcript.seconds ? 'provider' : 'recording' }, started);
+          recordUsage(transcript === streamed ? 'stt-live' : 'stt', { seconds, secondsSource: transcript.seconds ? 'provider' : 'recording' }, started);
           if (!valid()) return;
           if (!transcript.text && !before) {
             // The provider answered; the recording had no recognizable speech (often a muted or very quiet microphone).
@@ -399,6 +479,10 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
           return;
         }
         holds = 0;
+        // The line said before the answer: only for a turn of its own, if it was ready and fits what was said.
+        const lead: Lead | undefined = filler && !resumed && !before && audio ? await filler.take(userSaid, language) : (filler?.drop(), undefined);
+        if (!valid()) return;
+        const leadAudio = lead ? prepared.get(lead.text) : undefined; prepared.clear();
         const message: Message = { role: 'user', content: userSaid };
         phase = 'context';
         const context = options.memory ? await (base ?? options.memory.load(message.content, active.signal)) : undefined;
@@ -413,18 +497,34 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
         // The first sentence is voiced as soon as the model has written it, and speaking starts while it writes the rest
         // (and, with memory, the summary and what it learned).
         let firstRaw: string | undefined, firstVoice: Promise<void> | undefined, cutAt: string | undefined;
+        // The line goes out at once, as the first segment of the clone's speech; the answer joins it when it comes.
+        const leadSegment: Spoken | undefined = lead && leadAudio ? { text: lead.text, from: 0, to: lead.text.length, gestures: [], prepared: leadAudio, emotion: lead.emotion } : undefined;
+        if (leadSegment) {
+          spoken = newSpeech(leadSegment.text, [leadSegment], false, (kept) => { cutAt = kept; });
+          spoken.userText = message.content; spoken.turnId = options.memory && context ? turnId : undefined;
+          firstVoice = streamSegment(spoken, 0, valid);
+          spoken.queue = firstVoice.catch(() => { /* Reported when the turn awaits it. */ });
+        }
+        filler?.answered(leadSegment ? lead : undefined);
+        const offset0 = leadSegment ? leadSegment.text.length + 1 : 0;
         const begin = (raw: string) => {
           firstRaw = raw;
-          const first = extractGestures(raw);
+          const first = extractSpeech(leadSegment ? withoutReaction(raw) : raw), emotion = emotionAt(first.emotions, first.text.length, first.text.length);
           usage.turns++;
-          spoken = newSpeech(first.text, [{ text: first.text, from: 0, to: first.text.length, gestures: first.gestures }], false, (kept) => { cutAt = kept; });
+          if (spoken && leadSegment) {
+            spoken.text = `${leadSegment.text} ${first.text}`;
+            spoken.segments.push({ text: first.text, from: offset0, to: offset0 + first.text.length, gestures: first.gestures, emotion });
+            pump(spoken);
+            return;
+          }
+          spoken = newSpeech(first.text, [{ text: first.text, from: 0, to: first.text.length, gestures: first.gestures, emotion }], false, (kept) => { cutAt = kept; });
           spoken.userText = message.content; spoken.turnId = options.memory && context ? turnId : undefined;
           firstVoice = streamSegment(spoken, 0, valid);
           spoken.queue = firstVoice.catch(() => { /* Reported when the turn awaits it. */ });
         };
         const answer = await voice.reply([...(context?.recent ?? history),
           ...(openingText ? [{ role: 'assistant' as const, content: openingText }] : []), message], active.signal, context, diagnostic, language,
-          (text, done) => { if (firstRaw === undefined && valid()) { const end = firstSentenceEnd(text, done); if (end > 0) begin(text.slice(0, end)); } });
+          (text, done) => { if (firstRaw === undefined && valid()) { const end = firstSentenceEnd(text, done); if (end > 0) begin(text.slice(0, end)); } }, leadSegment?.text);
         usage.inputTokens += answer.inputTokens;
         usage.outputTokens += answer.outputTokens;
         usage.cachedTokens += answer.cachedTokens;
@@ -432,10 +532,12 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
         if (!alive() || (firstRaw === undefined && !valid())) return;
         if (firstRaw === undefined) begin(answer.text.slice(0, Math.max(1, firstSentenceEnd(answer.text, true))));
         // The whole reply: the first sentence, then the rest in segments. Gesture marks never reach the voice or the history.
-        const first = extractGestures(firstRaw!), rest = extractGestures(answer.text.slice(firstRaw!.length));
-        const text = rest.text ? `${first.text} ${rest.text}` : first.text, offset = first.text.length + 1;
-        const segments: Spoken[] = [{ text: first.text, from: 0, to: first.text.length, gestures: first.gestures },
-          ...(rest.text ? spokenSegments(rest.text, rest.gestures, true).map((segment) => ({ ...segment, from: segment.from + offset, to: segment.to + offset })) : [])];
+        const first = extractSpeech(leadSegment ? withoutReaction(firstRaw!) : firstRaw!), rest = extractSpeech(answer.text.slice(firstRaw!.length));
+        const firstTone = emotionAt(first.emotions, first.text.length, first.text.length);
+        const answered = rest.text ? `${first.text} ${rest.text}` : first.text, offset = offset0 + first.text.length + 1;
+        const text = leadSegment ? `${leadSegment.text} ${answered}` : answered;
+        const segments: Spoken[] = [...(leadSegment ? [leadSegment] : []), { text: first.text, from: offset0, to: offset0 + first.text.length, gestures: first.gestures, emotion: firstTone },
+          ...(rest.text ? spokenSegments(rest.text, rest.gestures, true, rest.emotions, firstTone).map((segment) => ({ ...segment, from: segment.from + offset, to: segment.to + offset })) : [])];
         if (!first.text) throw new Error('A IA não produziu uma resposta de voz com tamanho adequado.');
         // Known before the first sentence finished voicing: speaking starts with the whole text and every segment.
         completeSpeech(spoken!, text, segments, wantsSleep(answer.text));
@@ -472,10 +574,10 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
               if (!phaseFailed) emitDiagnostic(diagnostic, { stage: phase, outcome: 'failed', reason: 'service_error' });
               emitDiagnostic(diagnostic, { stage: 'turn', outcome: 'failed' });
               send({ type: 'error', message: 'Memory: could not save this conversation.' });
-            } finally { releaseMemory?.(); turnDone(); }
+            } finally { memoryWrites++; releaseMemory?.(); turnDone(); }
           })();
           // An interruption after this point shortens the saved turn once it has landed.
-          trim = (kept) => { if (options.memory?.trimReply) void saved.then(() => options.memory!.trimReply!(turnId, kept, AbortSignal.timeout(10_000))).catch(() => {}); };
+          trim = (kept) => { if (options.memory?.trimReply) trimming = saved.then(() => options.memory!.trimReply!(turnId, kept, AbortSignal.timeout(10_000))).catch(() => {}).then(() => { memoryWrites++; }); };
         }
         // A versão sem banco mantém seu contexto temporário por conexão.
         history.push(message, { role: 'assistant', content: said() });
@@ -500,6 +602,14 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
     }
 
     socket.on('message', (payload, isBinary) => {
+      if (isBinary && live && !pendingAudio) {
+        if (streaming) {
+          const piece = Buffer.isBuffer(payload) ? payload : Array.isArray(payload) ? Buffer.concat(payload) : Buffer.from(payload);
+          if (piece.length % 2 === 0 && pieces.reduce((size, item) => size + item.length, piece.length) <= maxPcmBytes) pieces.push(piece);
+          live.append(piece);
+        }
+        return;
+      }
       if (isBinary) debug({ event: 'binary', pending: pendingAudio ? 'yes' : 'no' });
       else { try { const value = JSON.parse(payload.toString()); debug({ event: String(value.type), ...(value.command ? { command: String(value.command) } : {}), ...(typeof value.segment === 'number' ? { segment: value.segment } : {}), ...(typeof value.mime === 'string' ? { mime: value.mime.slice(0, 60) } : {}) }); } catch { /* reported below */ } }
       if (isBinary) {
@@ -515,7 +625,8 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
           send({ type: 'error', message: 'The recording is empty or too long.' });
           return;
         }
-        void respond(audio, input);
+        const spokenText = liveText; liveText = undefined;
+        void respond(audio, input, spokenText);
         return;
       }
       if (payload.toString().length > 4096) {
@@ -526,13 +637,16 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
       if (played) { options.voiceLog?.played(played); return; }
       const mark = parseScreenMark(payload.toString());
       if (mark) { options.voiceLog?.mark(mark); return; }
+      if (live && isSttStart(payload.toString())) { if (state === 'listening' && !pendingAudio) { live.begin(); pieces = []; partial = ''; streaming = true; filler?.drop(); readAhead(); } return; }
       const progress = parseSpeechProgress(payload.toString());
       if (progress) {
         if (progress.type === 'playing') voiceNext(progress.segment);
-        else if (progress.type === 'interrupt') interruptSpeech(progress.heard);
+        else if (progress.type === 'interrupt') { interruptSpeech(progress.heard); readAhead(); }
+        else if (progress.type === 'user-paused') { if (streaming && state === 'listening' && !continuing && !held) filler?.prepare(partial, detectSpeechLanguage(partial, language)); }
+        else if (progress.type === 'user-resumed') filler?.drop();
         // The user is talking again: a held turn waits for the rest instead of being answered on its own
         // (still answered if no recording follows).
-        else if (holdTimer) { clearHold(); holdTimer = setTimeout(() => { holdTimer = undefined; if (held && state === 'listening') void respond(null, null); }, 12_000); }
+        else { readAhead(); if (!holdTimer) return; clearHold(); holdTimer = setTimeout(() => { holdTimer = undefined; if (held && state === 'listening') void respond(null, null); }, 12_000); }
         return;
       }
       const input = parseAudioInput(payload.toString());
@@ -542,6 +656,12 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
           return;
         }
         pendingAudio = input;
+        // The turn ended: the live text is asked for now, before the recording itself arrives.
+        if (streaming) {
+          const from = Date.now();
+          liveText = { text: live!.finish().then((result) => ({ ...result, ms: Date.now() - from }), () => undefined), audio: pcmToWav(Buffer.concat(pieces)) };
+          streaming = false; pieces = [];
+        }
         timer = setTimeout(() => { pendingAudio = null; send({ type: 'error', message: 'The recording did not arrive. Try again.' }); }, 10_000);
         return;
       }
@@ -555,6 +675,7 @@ export async function createApp(options: { voice?: VoiceProvider; memory?: Memor
         changeState('idle');
         return;
       }
+      if ((command === 'listen' || command === 'start') && state === 'idle') live?.warm();
       if (command === 'listen' && state === 'idle') {
         changeState('listening');
         return;

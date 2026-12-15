@@ -8,16 +8,18 @@ export const languageNames: Record<SpeechLanguage, string> = { pt: 'português b
 
 const portuguese = new Set(['de','que','não','nao','é','eu','você','voce','pra','para','com','uma','um','isso','tá','ta','né','ne','tô','mas','meu','minha',
   'muito','também','tambem','então','entao','por','mais','como','quando','ele','ela','vou','tem','foi','era','aqui','agora','sim','oi','olá','ola','obrigado','obrigada',
-  'gente','cara','pô','po','tipo','assim','fazer','estou','está','esta','estava','porque','qual','quem','onde','sobre','nós','seu','sua','bem','bom','boa','da','na','os','o','e','em','se']);
+  'gente','cara','pô','po','tipo','assim','fazer','estou','está','esta','estava','porque','qual','quem','onde','sobre','nós','seu','sua','bem','bom','boa','da','na','os','o','e','em','se',
+  'do','no','me','te','nada','tudo','hoje','ontem','amanhã','ainda','já','ja','só','dele','dela','meus','minhas','ter','ser','vai','acho','sei','lá','dos','das','nos','nas','ao','tu','teu','tua']);
 const english = new Set(['the','and','is','are','was','were','i','you','to','of','it','that','this','what','with','for','my','your','have','has','do','does','did','not',
   "don't","i'm","it's","can't",'can','will','would','just','like','know','think','so','but','about','how','why','when','where','who','yeah','yes','hey','hi','hello','thanks',
   'thank','please','want','going','gonna','really','very','be','been','me','we','they','he','she','our','their','an','in','on','at','or','if','because','well','okay','ok']);
 
-// Word-level vote: common function words of each language, plus Portuguese-only letters. Ties keep the previous language.
+// Word-level vote: common function words of each language, plus Portuguese-only letters. A word of both ("me", "do",
+// "no") counts for neither. Ties keep the previous language.
 export function detectSpeechLanguage(text: string, previous: SpeechLanguage = 'pt'): SpeechLanguage {
   const words = text.toLocaleLowerCase('pt-BR').match(/[\p{L}']+/gu) ?? [];
   let pt = /[ãõçêâáéíóú]/.test(text.toLocaleLowerCase('pt-BR')) ? 1.5 : 0, en = 0;
-  for (const word of words) { if (portuguese.has(word)) pt++; if (english.has(word)) en++; }
+  for (const word of words) { if (portuguese.has(word) && english.has(word)) continue; if (portuguese.has(word)) pt++; if (english.has(word)) en++; }
   if (pt === en) return previous;
   return en > pt ? 'en' : 'pt';
 }

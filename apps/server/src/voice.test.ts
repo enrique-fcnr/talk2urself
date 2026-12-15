@@ -59,8 +59,8 @@ test('observador separado aprende linguagem e a resposta não espera nem dispara
     const body = JSON.parse(String(options?.body)); bodies.push(body);
     const observation = body.text.format.name === 'language_observation';
     if (!observation) {
-      const recovered = JSON.parse(body.input[0].content.slice(body.input[0].content.indexOf('{')));
-      assert.equal(recovered.profile.length, 0, 'A resposta usa apenas o perfil já disponível.');
+      const recovered = JSON.parse(body.input[0].content.slice(body.input[0].content.indexOf('{'), body.input[0].content.lastIndexOf('}') + 1));
+      assert.equal(Object.keys(recovered.memories).length, 0, 'A resposta usa apenas o perfil já disponível.');
       assert.match(body.instructions, /referências concretas para formular a fala/);
     }
     return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text',
@@ -224,9 +224,9 @@ test('despertar fala primeiro, preserva contexto no turno real e não grava usu�
   const until = async (match: (event: any) => boolean) => { for (;;) { const event = await channel.next(); if (!(event instanceof ArrayBuffer) && match(event)) return event; } };
   await channel.opened; await channel.next(); channel.command('start');
   assert.equal((await channel.next()).state, 'thinking');
-  assert.equal((await until((event) => event.state === 'speaking')).text, 'Qual é meu nome?');
-  assert.equal((await until((event) => event.type === 'usage')).usage.turns, 0, 'A abertura conta TTS, sem simular um turno do usuário.');
-  await until((event) => event.type === 'audio-done');
+  const opening: any[] = []; await until((event) => { opening.push(event); return event.type === 'audio-done'; });
+  assert.equal(opening.find((event) => event.state === 'speaking').text, 'Qual é meu nome?');
+  assert.equal(opening.find((event) => event.type === 'usage').usage.turns, 0, 'A abertura conta TTS, sem simular um turno do usuário.');
   assert.equal(saves, 0);
   channel.command('playback-ended'); assert.equal((await until((event) => event.type === 'state')).text, 'Qual é meu nome?');
   channel.audio(); await until((event) => event.type === 'audio-done'); await delay(20);
@@ -385,11 +385,12 @@ test('voz percorre as três etapas, transmite WAV e espera a reprodução termin
   assert.equal((await channel.next()).usage.sttSeconds, 2);
   assert.equal((await channel.next()).type, 'transcript');
   assert.equal((await channel.next()).usage.inputTokens, 100);
-  // The voice streams: speaking starts with the first piece of raw audio; usage and mouth cues follow.
+  // The voice streams: speaking starts with the first piece of raw audio, and mouth cues follow. This audio is shorter
+  // than the end that is held back to fade out (see softEnding), so it all goes out once the turn's usage is counted.
+  assert.equal((await channel.next()).usage.turns, 1);
   assert.equal((await channel.next()).state, 'speaking');
   assert.equal((await channel.next()).type, 'audio-output');
   assert.deepEqual(Buffer.from(await channel.next()), wav().subarray(44));
-  assert.equal((await channel.next()).usage.turns, 1);
   assert.equal((await channel.next()).type, 'audio-done');
   channel.audio(); assert.equal((await channel.next()).type, 'error'); assert.equal((await channel.next()).type, 'error');
   assert.deepEqual(calls, ['stt', 'llm', 'tts']);
@@ -690,4 +691,46 @@ test('sem voz clonada, cada idioma usa a sua voz padrão; com clone, o clone', a
   clone = 'minha-voz'; await voice.speak('Hi.', AbortSignal.timeout(2000), 'en');
   assert.deepEqual(voices, ['padrao-pt', 'padrao-en', 'minha-voz']);
   assert.equal(readVoiceConfig({ OPENAI_API_KEY: 'o', CARTESIA_API_KEY: 'c', CARTESIA_VOICE_ID: 'pt', CARTESIA_VOICE_ID_EN: 'en' })?.englishVoiceId, 'en');
+});
+
+test('a voz sai sempre na velocidade e no volume máximos da Cartesia', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const voice = createVoiceProvider({ openaiKey: 'test', cartesiaKey: 'test', voiceId: 'test', model: 'test' }, async (_url, options) => {
+    bodies.push(JSON.parse(String(options?.body)));
+    const header = Buffer.alloc(44); header.write('RIFF', 0, 'ascii'); header.write('WAVE', 8, 'ascii');
+    return new Response(header);
+  });
+  await voice.speak('Oi.', AbortSignal.timeout(2000));
+  await voice.speakTimed!('Oi.', AbortSignal.timeout(2000)).catch(() => {});
+  assert.equal(bodies.length, 2);
+  for (const body of bodies) assert.deepEqual(body.generation_config, { speed: 1.5, volume: 2 });
+});
+
+test('cada trecho da resposta é falado no tom da sua marca, e o texto salvo vem sem marcas', async (t) => {
+  const tones: (string | undefined)[] = [], said: string[] = [];
+  const app = await createApp({ voice: provider({
+    reply: async (_messages, _signal, _context, _diagnostic, _language, onReply) => {
+      const text = '[excited] Que notícia boa, fico muito feliz por você! Isso muda bastante coisa no seu ano. [sympathetic] Mas sinto muito pela parte difícil, deve ter pesado.';
+      onReply?.(text, true); return { text, inputTokens: 1, outputTokens: 1, cachedTokens: 0 };
+    },
+    speakTimed: async (text, _signal, _language, _onChunk, emotion) => { tones.push(emotion); said.push(text); return { audio: wav(), phonemes: [] }; },
+  }) });
+  const address = await app.listen({ host: '127.0.0.1', port: 0 }), channel = new Channel(address);
+  t.after(async () => { await channel.close(); await app.close(); });
+  await channel.opened; channel.command('listen'); channel.audio();
+  for (let i = 0; i < 200 && said.length < 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  for (let segment = 0; segment < 3; segment++) channel.socket.send(JSON.stringify({ type: 'playing', segment }));
+  for (let i = 0; i < 200 && said.length < 3; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(said, ['Que notícia boa, fico muito feliz por você!', 'Isso muda bastante coisa no seu ano.', 'Mas sinto muito pela parte difícil, deve ter pesado.']);
+  assert.deepEqual(tones, ['excited', 'excited', 'sympathetic']);
+});
+
+test('a emoção do trecho vai junto da velocidade e do volume no pedido à Cartesia', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const voice = createVoiceProvider({ openaiKey: 'test', cartesiaKey: 'test', voiceId: 'test', model: 'test' }, async (_url, options) => {
+    bodies.push(JSON.parse(String(options?.body))); return new Response('');
+  });
+  await voice.speakTimed!('Oi!', AbortSignal.timeout(2000), 'pt', undefined, 'excited').catch(() => {});
+  await voice.speakTimed!('Oi.', AbortSignal.timeout(2000)).catch(() => {});
+  assert.deepEqual(bodies.map((body) => body.generation_config), [{ speed: 1.5, volume: 2, emotion: 'excited' }, { speed: 1.5, volume: 2 }]);
 });
