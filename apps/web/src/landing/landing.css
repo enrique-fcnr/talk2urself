@@ -184,7 +184,7 @@ h3 { font-size: clamp(21px, 1.75vw, 30px); line-height: 1.08; letter-spacing: -.
   .hero-copy { top: 96px; }
   .hero-copy .label { margin-bottom: 12px; }
   .hero .pills { position: absolute; top: calc(100svh - 170px); left: calc(50vw - var(--edge)); transform: translateX(-50%); margin: 0; }
-  .hero-portrait { height: auto; width: 155vw; }
+  .hero-portrait { height: auto; width: min(155vw, 74svh); }
   .manifesto, .product-grid, .voice { grid-template-columns: minmax(0, 1fr); }
   .manifesto-text { min-height: 420px; }
   .demo { height: 92svh; }
